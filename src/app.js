@@ -1,0 +1,665 @@
+import {
+  WEEKDAYS, HOBBY_COLORS, id, localDateKey, localDateTimeValue, dateFromKey,
+  weekDates, formatDate, parseMinutes, durationMinutes, formatDuration, timeLabel,
+  plansForDate, recordsForRange, rangeForPeriod, recordsGroupedByHobby,
+  buildChatGPTText, safeText, escapeAttr,
+} from './domain.js';
+import { createRepository, createEmptyRecord } from './repository.js';
+
+const repo = createRepository();
+let state = repo.load();
+let view = 'home';
+let weekOffset = 0;
+let reportPeriod = 'week';
+let reportOffset = 0;
+let historyHobbyFilter = 'all';
+let galleryFilter = 'all';
+let toastTimer;
+let installPrompt = null;
+const imageUrls = new Map();
+const appRoot = document.querySelector('#app');
+const modalRoot = document.querySelector('#modal-root');
+
+const NAV = [
+  ['home', 'ホーム', '⌂'], ['schedule', '週間予定', '▦'], ['history', '活動記録', '◷'],
+  ['gallery', 'ギャラリー', '▧'], ['reports', 'レポート', '◩'], ['settings', '設定', '⚙'],
+];
+
+const CATEGORY_LABELS = { blender: 'Blender', icono: 'icono', game: 'ゲーム', photo: '写真', other: 'その他' };
+const CATEGORY_ICONS = { blender: '◈', icono: '✳', game: '⌘', photo: '◌', other: '✦' };
+
+function hobbyById(hobbyId) { return state.hobbies.find((hobby) => hobby.id === hobbyId); }
+function hobbyName(hobbyId) { return hobbyById(hobbyId)?.name || '自由時間'; }
+function hobbyColor(hobbyId) {
+  const color = hobbyById(hobbyId)?.color || '#a58aff';
+  return /^#[0-9a-f]{6}$/i.test(color) ? color : '#a58aff';
+}
+function getMedia(mediaId) { return state.media.find((media) => media.id === mediaId); }
+function sortRecords(records = state.records) { return [...records].sort((a, b) => new Date(b.startedAt || b.createdAt) - new Date(a.startedAt || a.createdAt)); }
+function todayPlans() { return plansForDate(new Date(), state.scheduleRules, state.scheduleExceptions); }
+function weekRange(offset = 0) {
+  const days = weekDates(new Date(), offset);
+  const start = days[0];
+  const end = new Date(days[6]); end.setDate(end.getDate() + 1);
+  return { days, start, end, records: recordsForRange(state.records, localDateKey(start), localDateKey(end)) };
+}
+
+function navMarkup(mobile = false) {
+  return `<nav class="${mobile ? 'mobile-nav' : 'nav-list'}" aria-label="メインナビゲーション">${NAV.map(([key, label, icon]) => `
+    <button class="nav-item ${view === key ? 'active' : ''}" data-view="${key}" aria-label="${label}" ${view === key ? 'aria-current="page"' : ''}>
+      <span class="nav-icon" aria-hidden="true">${icon}</span><span class="nav-text">${label}</span>
+    </button>`).join('')}</nav>`;
+}
+
+function shell(content) {
+  const current = NAV.find(([key]) => key === view);
+  const today = new Date();
+  return `<div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand"><span class="brand-mark">☾</span><div class="brand-copy"><div class="brand-name">余白</div><div class="brand-sub">FREE TIME JOURNAL</div></div></div>
+      <div class="nav-label">WORKSPACE</div>
+      ${navMarkup()}
+      <div class="sidebar-bottom"><div class="side-note"><div class="side-note-kicker">A LITTLE SPACE</div><p>好きなことに使った時間は、きっと明日の自分をつくる。</p><button data-view="reports">今週を振り返る　↗</button></div><div class="side-footer"><span class="status-dot"></span><span>このブラウザーに保存中</span></div></div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar"><div class="topbar-left"><div><div class="page-kicker">YOUR PERSONAL SPACE</div><div class="page-title">${current?.[1] || 'ホーム'}</div></div></div><div class="topbar-actions"><span class="date-chip">${safeText(formatDate(today, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }))}</span><span class="avatar">Y</span></div></header>
+      <div class="content">${content}</div>
+    </main>
+    ${navMarkup(true)}
+  </div><div class="toast" id="toast" role="status"></div>`;
+}
+
+function emptyState(icon, title, copy, action = '') {
+  return `<div class="empty-state"><span class="empty-glyph" aria-hidden="true">${icon}</span><p>${safeText(title)}</p><small>${safeText(copy)}</small>${action ? `<div class="spacer-8"></div>${action}` : ''}</div>`;
+}
+
+function statCard(label, value, unit, foot, glyph) {
+  return `<div class="stat-card"><div class="stat-label">${glyph}　${label}</div><div class="stat-value">${value}<small>${unit}</small></div><div class="stat-foot">${foot}</div></div>`;
+}
+
+function planRow(plan, dateKey = localDateKey()) {
+  const time = plan.isFreeDay ? '—' : plan.startTime ? `${timeLabel(plan.startTime)}${plan.endTime ? ` – ${timeLabel(plan.endTime)}` : ''}` : '時間未定';
+  const meta = plan.isFreeDay ? '予定を入れず、好きな時間に' : `${hobbyName(plan.hobbyId)}${plan.isOverride ? ' · この日の変更' : ''}`;
+  return `<div class="schedule-item" data-edit-plan="${escapeAttr(plan.id)}" data-plan-date="${escapeAttr(dateKey)}">
+    <div class="schedule-time">${safeText(time)}<small>${plan.repeat === 'weekly' ? '毎週' : 'この日'}</small></div>
+    <div class="schedule-line" style="background:${escapeAttr(hobbyColor(plan.hobbyId))}"></div>
+    <div><div class="schedule-name">${safeText(plan.title || '自由日')}</div><div class="schedule-meta">${safeText(meta)}</div></div>
+    <button class="icon-btn" data-plan-menu="${escapeAttr(plan.id)}" data-plan-date="${escapeAttr(dateKey)}" aria-label="予定を編集">···</button>
+  </div>`;
+}
+
+function dashboard() {
+  const now = new Date();
+  const plans = todayPlans();
+  const { days, records } = weekRange(0);
+  const hours = records.reduce((sum, record) => sum + durationMinutes(record), 0);
+  const activityDays = new Set(records.map((record) => localDateKey(new Date(record.startedAt)))).size;
+  const allMinutes = days.map((day) => state.records.filter((record) => localDateKey(new Date(record.startedAt)) === localDateKey(day)).reduce((sum, record) => sum + durationMinutes(record), 0));
+  const max = Math.max(240, ...allMinutes);
+  const recent = sortRecords().slice(0, 4);
+  const hobbyCounts = recordsGroupedByHobby(records);
+  const hobbyRows = [...hobbyCounts.entries()].sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 5);
+  const firstName = localStorage.getItem('yohaku.displayName') || '';
+  return `<div class="welcome-row"><div><div class="eyebrow">${safeText(formatDate(now, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))} · ${WEEKDAYS[now.getDay()]}DAY</div><h1>${firstName ? `${safeText(firstName)}さん、` : ''}今夜は何を楽しむ？</h1><p class="welcome-copy">自分のための時間を、少しずつ積み重ねていこう。</p></div><button class="button primary" data-action="new-record">＋　活動を記録</button></div>
+    <section class="stats-grid">
+      ${statCard('今週の活動時間', formatDuration(hours), '', hours ? 'いい時間を過ごせています' : '今週の記録を始めましょう', '◷')}
+      ${statCard('活動した日', String(activityDays), '日', `今週 ${activityDays} / 7 日`, '✦')}
+      ${statCard('活動回数', String(records.length), '回', 'ひとつずつ記録に残す', '↗')}
+      ${statCard('今週の予定', String(days.reduce((sum, day) => sum + plansForDate(day, state.scheduleRules, state.scheduleExceptions).filter((plan) => !plan.isFreeDay).length, 0)), '件', `${plans.filter((plan) => plan.isFreeDay).length ? '今日は自由日です' : '今日の予定を確認'}`, '▦')}
+    </section>
+    <div class="dashboard-grid">
+      <div class="column">
+        <section class="panel panel-pad"><div class="panel-head"><div><h2 class="panel-title">今日の予定</h2><p class="panel-subtitle">${safeText(formatDate(now, { month: 'long', day: 'numeric', weekday: 'long' }))}</p></div><button class="text-link" data-view="schedule">週間予定を見る <span>↗</span></button></div>
+          ${plans.length ? `<div class="schedule-list">${plans.map((plan) => planRow(plan, localDateKey(now))).join('')}</div>` : emptyState('☾', '今日はまだ予定なし', '予定を組むのも、自由に過ごすのもあなた次第。', '<button class="button small" data-action="new-plan" data-date="' + localDateKey(now) + '">＋ 予定を追加</button>')}
+          ${plans.length ? '<div class="spacer-8"></div><button class="button small" data-action="new-record">今日の活動を記録する　↗</button>' : ''}
+        </section>
+        <section class="panel panel-pad"><div class="panel-head"><div><h2 class="panel-title">今週のリズム</h2><p class="panel-subtitle">活動時間の推移</p></div><span class="tag">今週</span></div>
+          <div class="week-bars">${days.map((day, index) => `<div class="week-col ${localDateKey(day) === localDateKey(now) ? 'today' : ''}"><div class="bar-hours">${allMinutes[index] ? `${(allMinutes[index] / 60).toFixed(allMinutes[index] >= 60 ? 0 : 1)}h` : '—'}</div><div class="bar-track"><div class="bar-fill" style="height:${Math.max(allMinutes[index] ? 8 : 3, Math.round(allMinutes[index] / max * 78))}px"></div></div><div class="bar-day">${WEEKDAYS[day.getDay()]}</div></div>`).join('')}</div>
+        </section>
+      </div>
+      <div class="column">
+        <section class="panel panel-pad"><div class="panel-head"><div><h2 class="panel-title">趣味の内訳</h2><p class="panel-subtitle">今週、時間を使ったこと</p></div></div>
+          ${hobbyRows.length ? `<div class="hobby-list">${hobbyRows.map(([hobbyId, value]) => `<div class="hobby-row"><span class="hobby-dot" style="background:${escapeAttr(hobbyColor(hobbyId === '__none__' ? '' : hobbyId))}"></span><span class="hobby-name">${safeText(hobbyName(hobbyId === '__none__' ? '' : hobbyId))}</span><span class="hobby-count">${formatDuration(value.minutes)}</span></div>`).join('')}</div>` : `<div class="muted" style="font-size:10px;line-height:1.8">活動を記録すると、趣味ごとの時間がここに表示されます。</div>`}
+        </section>
+        <section class="panel panel-pad"><div class="panel-head"><div><h2 class="panel-title">最近の活動</h2><p class="panel-subtitle">あなたの小さな積み重ね</p></div><button class="text-link" data-view="history">すべて見る ↗</button></div>
+          ${recent.length ? `<div class="recent-list">${recent.map((record) => recentRecordMarkup(record)).join('')}</div>` : emptyState('✧', '最初の記録をつけよう', '活動した時間が、あなただけの記録になっていきます。', '<button class="button small" data-action="new-record">記録をつける</button>')}
+        </section>
+      </div>
+    </div>`;
+}
+
+function recentRecordMarkup(record) {
+  const date = new Date(record.startedAt);
+  const image = (record.mediaIds || []).find((mediaId) => getMedia(mediaId));
+  return `<div class="recent-row" data-record-detail="${escapeAttr(record.id)}"><div class="recent-art">${image ? `<img data-media-image="${escapeAttr(image)}" alt="活動の写真" />` : '✧'}</div><div><div class="recent-title">${safeText(record.title)}</div><div class="recent-meta">${safeText(formatDate(date, { month: 'short', day: 'numeric' }))} · ${safeText(hobbyName(record.hobbyId))}</div></div><div class="recent-duration">${formatDuration(durationMinutes(record))}</div></div>`;
+}
+
+function schedulePage() {
+  const days = weekDates(new Date(), weekOffset);
+  const start = days[0];
+  const end = new Date(days[6]);
+  const label = `${start.getFullYear()}年 ${start.getMonth() + 1}月 ${start.getDate()}日 – ${end.getMonth() + 1}月 ${end.getDate()}日`;
+  return `<div class="section-heading"><div><div class="eyebrow">PLAN YOUR EVENINGS</div><h1>週間スケジュール</h1><p class="welcome-copy">繰り返しの予定も、その日だけの予定も。</p></div><div class="section-actions"><div class="week-nav"><button class="icon-btn" data-action="week-prev" aria-label="前の週">‹</button><span class="week-label">${safeText(label)}</span><button class="icon-btn" data-action="week-next" aria-label="次の週">›</button><button class="button small" data-action="week-today">今週</button></div><button class="button primary" data-action="new-plan" data-date="${localDateKey(days[0])}">＋ 予定を追加</button></div></div>
+    ${state.hobbies.length ? '' : `<div class="notice" style="margin-bottom:14px">予定を登録する前に、設定から趣味を追加すると整理しやすくなります。</div>`}
+    <div class="week-grid">${days.map((date) => {
+      const key = localDateKey(date);
+      const plans = plansForDate(date, state.scheduleRules, state.scheduleExceptions);
+      const free = plans.some((plan) => plan.isFreeDay);
+      return `<section class="day-card ${key === localDateKey() ? 'is-today' : ''}"><div class="day-card-head"><div class="day-name">${WEEKDAYS[date.getDay()]}${key === localDateKey() ? ' · 今日' : ''}</div><div class="day-number">${date.getDate()}</div></div><div class="day-events">${plans.filter((plan) => !plan.isFreeDay).map((plan) => `<div class="day-event" data-edit-plan="${escapeAttr(plan.id)}" data-plan-date="${key}"><div class="day-event-time">${safeText(plan.startTime ? `${timeLabel(plan.startTime)}${plan.endTime ? ` – ${timeLabel(plan.endTime)}` : ''}` : '時間未定')}</div><div class="day-event-title">${safeText(plan.title)}</div><div class="day-event-hobby">${safeText(hobbyName(plan.hobbyId))}</div></div>`).join('')}${free ? '<div class="free-label">☾　自由日</div>' : ''}${!plans.length ? '<div class="muted" style="padding:9px 2px;font-size:9px">予定なし</div>' : ''}</div><button class="add-day" data-action="new-plan" data-date="${key}">＋ 追加</button></section>`;
+    }).join('')}</div>
+    <section class="panel panel-pad" style="margin-top:16px"><div class="panel-head"><div><h2 class="panel-title">毎週の予定</h2><p class="panel-subtitle">予定カードから個別の日だけ変更できます。</p></div></div>${state.scheduleRules.length ? `<div class="schedule-list">${[...state.scheduleRules].sort((a,b) => Number(a.weekday ?? 7) - Number(b.weekday ?? 7) || (parseMinutes(a.startTime) ?? 0) - (parseMinutes(b.startTime) ?? 0)).map((rule) => `<div class="schedule-item" data-edit-plan="${escapeAttr(rule.id)}" data-plan-date="${rule.repeat === 'once' ? rule.date : localDateKey(weekDates(new Date(), 0).find((day) => day.getDay() === Number(rule.weekday)) || new Date())}"><div class="schedule-time">${rule.repeat === 'weekly' ? `毎週${WEEKDAYS[rule.weekday]}` : safeText(rule.date)}<small>${rule.startTime ? timeLabel(rule.startTime) : '時間未定'}</small></div><div class="schedule-line" style="background:${escapeAttr(hobbyColor(rule.hobbyId))}"></div><div><div class="schedule-name">${safeText(rule.title || '自由日')}</div><div class="schedule-meta">${safeText(rule.isFreeDay ? '自由日' : hobbyName(rule.hobbyId))}</div></div><button class="icon-btn" aria-label="予定を編集">···</button></div>`).join('')}</div>` : emptyState('▦', 'まだ予定がありません', '毎週の楽しみや、たまの自由日を登録してみましょう。', '<button class="button small" data-action="new-plan" data-date="' + localDateKey() + '">＋ 予定を作る</button>')}</section>`;
+}
+
+function historyPage() {
+  const records = sortRecords().filter((record) => historyHobbyFilter === 'all' || record.hobbyId === historyHobbyFilter);
+  return `<div class="section-heading"><div><div class="eyebrow">YOUR ACTIVITY JOURNAL</div><h1>活動記録</h1><p class="welcome-copy">過ごした時間を、いつでも振り返ろう。</p></div><button class="button primary" data-action="new-record">＋ 活動を記録</button></div>
+    <div class="table-toolbar"><div class="filters"><select class="filter-select" id="history-hobby-filter"><option value="all">すべての趣味</option>${state.hobbies.map((hobby) => `<option value="${escapeAttr(hobby.id)}" ${historyHobbyFilter === hobby.id ? 'selected' : ''}>${safeText(hobby.name)}</option>`).join('')}</select><span class="tag">${records.length} 件</span></div></div>
+    ${records.length ? `<div class="records-list">${records.map((record) => { const date = new Date(record.startedAt); return `<article class="record-card" data-record-detail="${escapeAttr(record.id)}"><div class="record-date"><strong>${date.getDate()}</strong>${safeText(formatDate(date, { month: 'short' }))} · ${WEEKDAYS[date.getDay()]}</div><div class="record-stripe" style="background:${escapeAttr(hobbyColor(record.hobbyId))}"></div><div><div class="record-name">${safeText(record.title)}</div><div class="record-snippet">${safeText(record.reflection || '感想・メモはまだありません')}</div><div class="record-tags"><span class="tag">${safeText(hobbyName(record.hobbyId))}</span>${record.mediaIds?.length ? `<span class="tag">▧ 写真 ${record.mediaIds.length}</span>` : ''}${record.advice ? '<span class="tag">✧ 助言あり</span>' : ''}</div></div><div class="record-right">${formatDuration(durationMinutes(record))}<br><span style="color:#787482;font-size:9px">${date.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} – ${new Date(record.endedAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}</span></div></article>`; }).join('')}</div>` : emptyState('◷', '活動記録はまだありません', '最初の活動を記録して、あなただけのログを始めましょう。', '<button class="button small" data-action="new-record">記録をつける</button>')}`;
+}
+
+function galleryPage() {
+  const categories = ['all', 'blender', 'icono', 'game', 'photo', 'other'];
+  const media = [...state.media].filter((item) => galleryFilter === 'all' || item.category === galleryFilter).sort((a, b) => new Date(b.capturedAt || b.createdAt) - new Date(a.capturedAt || a.createdAt));
+  return `<div class="section-heading"><div><div class="eyebrow">MADE, PLAYED, REMEMBERED</div><h1>ギャラリー</h1><p class="welcome-copy">作品や、好きな時間のかけらを集める。</p></div><button class="button primary" data-action="gallery-upload">＋ 写真を追加</button></div>
+    <div class="table-toolbar"><div class="filters">${categories.map((category) => `<button class="button small ${galleryFilter === category ? 'primary' : ''}" data-gallery-filter="${category}">${category === 'all' ? 'すべて' : CATEGORY_LABELS[category]}</button>`).join('')}</div><span class="tag">${media.length} 枚</span></div>
+    ${media.length ? `<div class="gallery-grid">${media.map((item) => `<article class="gallery-card" data-media-detail="${escapeAttr(item.id)}"><div class="gallery-image"><img data-media-image="${escapeAttr(item.id)}" alt="${safeText(item.fileName || '保存した画像')}" /></div><div class="gallery-info"><div class="gallery-title">${safeText(item.caption || item.fileName || CATEGORY_LABELS[item.category] || '画像')}</div><div class="gallery-meta">${safeText(CATEGORY_LABELS[item.category] || '写真')} · ${safeText(formatDate(new Date(item.capturedAt || item.createdAt), { year: 'numeric', month: 'short', day: 'numeric' }))}</div></div></article>`).join('')}</div>` : emptyState('▧', 'ギャラリーは空です', '記録に写真を添えるか、作品の画像を追加しましょう。', '<button class="button small" data-action="gallery-upload">＋ 写真を追加</button>')}`;
+}
+
+function reportAnchor() {
+  if (reportPeriod === 'week') return weekDates(new Date(), reportOffset)[0];
+  const anchor = new Date(); anchor.setDate(1); anchor.setMonth(anchor.getMonth() + reportOffset); return anchor;
+}
+
+function reportPage() {
+  const anchor = reportAnchor();
+  const range = rangeForPeriod(reportPeriod, anchor);
+  const records = recordsForRange(state.records, range.from, range.to);
+  const minutes = records.reduce((sum, record) => sum + durationMinutes(record), 0);
+  const days = new Set(records.map((record) => localDateKey(new Date(record.startedAt)))).size;
+  const plannedCount = rangeDays(range.start, range.end).reduce((count, date) => count + plansForDate(date, state.scheduleRules, state.scheduleExceptions).filter((plan) => !plan.isFreeDay).length, 0);
+  const recordsByHobby = recordsGroupedByHobby(records);
+  const largest = Math.max(1, ...[...recordsByHobby.values()].map((value) => value.minutes));
+  const label = reportPeriod === 'week' ? `${range.start.getFullYear()}年 ${range.start.getMonth()+1}月 ${range.start.getDate()}日週` : `${anchor.getFullYear()}年 ${anchor.getMonth()+1}月`;
+  const planRows = records.filter((record) => record.scheduleRuleId || record.plannedTitle);
+  return `<div class="section-heading"><div><div class="eyebrow">A MOMENT TO LOOK BACK</div><h1>レポート</h1><p class="welcome-copy">過ごした時間を眺めて、次の楽しみにつなげる。</p></div><div class="section-actions"><button class="button small ${reportPeriod === 'week' ? 'primary' : ''}" data-period="week">週別</button><button class="button small ${reportPeriod === 'month' ? 'primary' : ''}" data-period="month">月別</button></div></div>
+    <div class="report-top"><div class="week-nav"><button class="icon-btn" data-action="report-prev" aria-label="前の期間">‹</button><span class="week-label">${safeText(label)}</span><button class="icon-btn" data-action="report-next" aria-label="次の期間">›</button><button class="button small" data-action="report-current">現在</button></div><span class="tag">${records.length} 件の記録</span></div>
+    <div class="report-metrics"><div class="report-metric"><span>活動時間</span><strong>${(minutes / 60).toFixed(minutes % 60 ? 1 : 0)}<small>時間</small></strong></div><div class="report-metric"><span>活動した日</span><strong>${days}<small>日</small></strong></div><div class="report-metric"><span>活動回数</span><strong>${records.length}<small>回</small></strong></div></div>
+    <div class="report-columns"><section class="panel panel-pad"><div class="panel-head"><div><h2 class="panel-title">趣味ごとの活動</h2><p class="panel-subtitle">時間と回数</p></div></div>${recordsByHobby.size ? `<div class="report-bars">${[...recordsByHobby.entries()].sort((a,b)=>b[1].minutes-a[1].minutes).map(([hobbyId,value])=>`<div class="report-bar-row"><span class="report-bar-label">${safeText(hobbyName(hobbyId === '__none__' ? '' : hobbyId))}</span><div class="report-track"><div class="report-fill" style="width:${Math.max(2,Math.round(value.minutes/largest*100))}%"></div></div><span class="report-hours">${(value.minutes/60).toFixed(value.minutes%60?1:0)}h · ${value.count}回</span></div>`).join('')}</div>` : '<div class="muted" style="font-size:10px">この期間の記録はまだありません。</div>'}</section>
+    <section class="panel panel-pad"><div class="panel-head"><div><h2 class="panel-title">予定と実績</h2><p class="panel-subtitle">記録時に予定を選択した活動</p></div><span class="tag">${plannedCount} 件予定</span></div><div class="compare-row" style="color:#8e8998"><span>活動</span><span>予定時間</span><span>実績</span></div>${planRows.length ? planRows.map((record)=>`<div class="compare-row"><span>${safeText(record.plannedTitle || record.title)}</span><span>${plannedDuration(record) ? formatDuration(plannedDuration(record)) : '—'}</span><span>${formatDuration(durationMinutes(record))}</span></div>`).join('') : `<div class="muted" style="padding:14px 0;font-size:10px;line-height:1.7">${plannedCount ? '予定に紐づけて記録すると、ここで実績を振り返れます。' : 'この期間の予定はありません。'}</div>`}</section></div>`;
+}
+
+function plannedDuration(record) {
+  if (!record.plannedStartAt || !record.plannedEndAt) return 0;
+  const minutes = (new Date(record.plannedEndAt) - new Date(record.plannedStartAt)) / 60000;
+  return Number.isFinite(minutes) && minutes > 0 ? Math.round(minutes) : 0;
+}
+
+function rangeDays(start, end) {
+  const values = [];
+  const cursor = new Date(start);
+  while (cursor < end) { values.push(new Date(cursor)); cursor.setDate(cursor.getDate() + 1); }
+  return values;
+}
+
+function settingsPage() {
+  const timezone = state.profile?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return `<div class="section-heading"><div><div class="eyebrow">YOUR SPACE, YOUR RULES</div><h1>設定</h1><p class="welcome-copy">データを管理して、使いやすく整える。</p></div></div>
+    <div class="settings-grid"><section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">趣味の管理</h2><p class="panel-subtitle">予定や活動記録の分類に使います。</p></div><button class="button small" data-action="new-hobby">＋ 趣味を追加</button></div>
+      ${state.hobbies.length ? state.hobbies.map((hobby) => `<div class="setting-row"><div class="hobby-admin"><input class="color-input" type="color" value="${escapeAttr(hobbyColor(hobby.id))}" data-hobby-color="${escapeAttr(hobby.id)}" aria-label="${safeText(hobby.name)}の色"><span class="hobby-admin-name">${safeText(hobby.name)}</span></div><div><button class="icon-btn" data-edit-hobby="${escapeAttr(hobby.id)}" aria-label="趣味を編集">✎</button> <button class="icon-btn" data-delete-hobby="${escapeAttr(hobby.id)}" aria-label="趣味を削除">×</button></div></div>`).join('') : `<div class="muted" style="padding:14px 0;font-size:10px">趣味を追加すると、活動を分類して振り返れます。</div>`}
+      <div class="setting-row"><div><div class="setting-label">タイムゾーン</div><div class="setting-desc">活動時刻の表示と日付集計に使います。</div></div><span class="tag">${safeText(timezone)}</span></div>
+    </section>
+    <div class="column"><section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">データとバックアップ</h2><p class="panel-subtitle">写真も含めて保存・復元できます。</p></div></div><div class="notice">現在はこのブラウザー内にデータを保存しています。別の端末と同期するには、将来のSupabase接続設定が必要です。</div><div class="setting-row"><div><div class="setting-label">バックアップを書き出す</div><div class="setting-desc">JSONファイルに記録と写真を含めます。</div></div><button class="button small" data-action="backup">書き出す</button></div><div class="setting-row"><div><div class="setting-label">バックアップを復元</div><div class="setting-desc">この端末のデータをバックアップで置き換えます。</div></div><button class="button small" data-action="restore">ファイル選択</button></div><input id="backup-file" type="file" accept="application/json,.json" hidden></section>
+      <section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">ホーム画面に追加</h2><p class="panel-subtitle">アプリのようにすばやく開けます。</p></div></div><div class="setting-desc install-tip">Safariの共有ボタンから「ホーム画面に追加」を選択してください。</div><div class="setting-desc">iPhone: Safariの共有ボタン → ホーム画面に追加。PC: ブラウザーのアドレスバーにあるインストールアイコンから追加できます。HTTPSで開いたときに利用できます。</div><div class="spacer-8"></div><button class="button small" data-action="install-pwa" ${installPrompt ? '' : 'disabled'}>アプリをインストール</button></section>
+      <section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">アプリについて</h2><p class="panel-subtitle">余白 — 自由時間ログ</p></div><span class="tag">v0.1</span></div><div class="setting-desc">Web標準APIで構成しています。共通JSONデータ形式を維持し、将来のCapacitorアプリ化や保存先の移行に備えます。</div></section></div></div>`;
+}
+
+function render() {
+  const pages = { home: dashboard, schedule: schedulePage, history: historyPage, gallery: galleryPage, reports: reportPage, settings: settingsPage };
+  appRoot.innerHTML = shell((pages[view] || dashboard)());
+  hydrateImages(appRoot);
+}
+
+async function hydrateImages(root) {
+  const images = [...root.querySelectorAll('[data-media-image]')];
+  await Promise.all(images.map(async (image) => {
+    const mediaId = image.dataset.mediaImage;
+    if (imageUrls.has(mediaId)) { image.src = imageUrls.get(mediaId); return; }
+    try {
+      const blob = await repo.getBlob(mediaId);
+      if (!blob) { image.closest('.gallery-card')?.remove(); image.remove(); return; }
+      const url = URL.createObjectURL(blob);
+      imageUrls.set(mediaId, url);
+      image.src = url;
+    } catch { image.remove(); }
+  }));
+}
+
+function showToast(message) {
+  let toast = document.querySelector('#toast');
+  if (!toast) { toast = document.createElement('div'); toast.id = 'toast'; toast.className = 'toast'; document.body.append(toast); }
+  toast.textContent = message;
+  toast.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+}
+
+function showModal(title, body, { actions = '', wide = false, className = '' } = {}) {
+  modalRoot.innerHTML = `<div class="modal-backdrop" data-close-modal><section class="modal ${wide ? 'wide' : ''} ${className}" role="dialog" aria-modal="true" aria-label="${safeText(title)}"><div class="modal-head"><h2>${safeText(title)}</h2><button class="icon-btn" data-action="close-modal" aria-label="閉じる">×</button></div><div class="modal-body">${body}</div>${actions ? `<div class="modal-actions">${actions}</div>` : ''}</section></div>`;
+  modalRoot.querySelector('.modal')?.addEventListener('click', (event) => event.stopPropagation());
+}
+
+function closeModal() { modalRoot.innerHTML = ''; }
+function hobbyOptions(selected = '') { return `<option value="">趣味を選択（任意）</option>${state.hobbies.map((hobby) => `<option value="${escapeAttr(hobby.id)}" ${selected === hobby.id ? 'selected' : ''}>${safeText(hobby.name)}</option>`).join('')}`; }
+
+function showPlanForm(plan = null, dateKey = localDateKey()) {
+  const isEdit = Boolean(plan);
+  const isWeekly = plan?.repeat === 'weekly';
+  const displayedDate = plan?.occurrenceDate || plan?.date || dateKey;
+  const date = dateFromKey(displayedDate);
+  const dayOfWeek = isEdit && isWeekly ? Number(plan.weekday) : date.getDay();
+  const scopeOptions = isWeekly ? `<div class="field full"><label>変更する範囲</label><select name="scope" id="plan-scope"><option value="one" ${plan.isOverride ? 'selected' : ''}>この日だけ変更</option><option value="series" ${!plan.isOverride ? 'selected' : ''}>毎週の予定を変更</option></select></div>` : '';
+  const recurrence = isEdit ? `<div class="field"><label>繰り返し</label><input disabled value="${isWeekly ? '毎週' : 'この日だけ'}"></div>` : `<div class="field"><label>繰り返し</label><select name="repeat"><option value="weekly">毎週</option><option value="once">この日だけ</option></select></div>`;
+  const body = `<form id="plan-form"><input type="hidden" name="id" value="${escapeAttr(plan?.id || '')}"><input type="hidden" name="date" value="${escapeAttr(displayedDate)}"><input type="hidden" name="exceptionId" value="${escapeAttr(plan?.exceptionId || '')}">
+    <div class="form-grid">${scopeOptions}<div class="field full"><label for="plan-title">予定名</label><input name="title" id="plan-title" maxlength="80" placeholder="例: Blenderでモデリング" value="${escapeAttr(plan?.title || '')}"></div>
+    <div class="field"><label for="plan-hobby">趣味</label><select name="hobbyId" id="plan-hobby">${hobbyOptions(plan?.hobbyId || '')}</select></div>${recurrence}
+    <div class="field" data-repeat-fields="date" style="${isWeekly ? 'display:none' : ''}"><label for="plan-date">日付</label><input type="date" name="onceDate" id="plan-date" value="${escapeAttr(displayedDate)}"></div>
+    <div class="field" data-repeat-fields="weekday" style="${isWeekly || !isEdit ? '' : 'display:none'}"><label for="plan-weekday">曜日</label><select name="weekday" id="plan-weekday">${WEEKDAYS.map((day,index)=>`<option value="${index}" ${index === dayOfWeek ? 'selected' : ''}>${day}曜日</option>`).join('')}</select></div>
+    <div class="field"><label for="plan-start">開始時刻</label><input type="time" name="startTime" id="plan-start" value="${escapeAttr(plan?.startTime || '')}"></div><div class="field"><label for="plan-end">終了時刻</label><input type="time" name="endTime" id="plan-end" value="${escapeAttr(plan?.endTime || '')}"></div>
+    <div class="field full"><label class="check-line"><input type="checkbox" name="isFreeDay" ${plan?.isFreeDay ? 'checked' : ''}> この日は自由日として設定</label><div class="field-hint">自由日には趣味の予定を表示せず、自分のペースで過ごせます。</div></div></div></form>`;
+  const actions = `${isEdit ? '<button class="button danger small" data-action="delete-plan" data-plan-id="' + escapeAttr(plan.id) + '" data-plan-date="' + escapeAttr(displayedDate) + '">削除</button>' : '<span></span>'}<div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-plan">保存する</button></div>`;
+  showModal(isEdit ? '予定を編集' : '予定を追加', body, { actions });
+  modalRoot.querySelector('[name="repeat"]')?.addEventListener('change', (event) => {
+    const once = event.target.value === 'once';
+    modalRoot.querySelector('[data-repeat-fields="date"]').style.display = once ? '' : 'none';
+    modalRoot.querySelector('[data-repeat-fields="weekday"]').style.display = once ? 'none' : '';
+  });
+  modalRoot.querySelector('#plan-scope')?.addEventListener('change', (event) => {
+    const weekday = modalRoot.querySelector('[data-repeat-fields="weekday"]');
+    if (weekday) weekday.style.display = event.target.value === 'one' ? 'none' : '';
+  });
+  if (modalRoot.querySelector('#plan-scope')?.value === 'one') {
+    modalRoot.querySelector('[data-repeat-fields="weekday"]')?.style.setProperty('display', 'none');
+  }
+}
+
+function showDeletePlan(planId, dateKey) {
+  const plan = state.scheduleRules.find((rule) => rule.id === planId);
+  if (!plan) { closeModal(); return; }
+  if (plan.repeat === 'once') {
+    showModal('予定を削除', '<p class="muted" style="font-size:11px;line-height:1.8">この予定を削除しますか？</p>', { actions: '<button class="button" data-action="close-modal">キャンセル</button><div class="modal-actions-right"><button class="button danger" data-confirm-delete-once="' + escapeAttr(plan.id) + '">予定を削除</button></div>' });
+    return;
+  }
+  const exception = state.scheduleExceptions.find((item) => item.ruleId === planId && item.date === dateKey);
+  const oneLabel = exception?.action === 'override' ? 'この日の変更を取り消す' : 'この日だけ予定を取り消す';
+  showModal('削除する範囲', '<p class="muted" style="font-size:11px;line-height:1.8">毎週の予定全体を削除するか、この日だけ予定を取り消せます。</p>', { actions: `<button class="button" data-action="close-modal">やめる</button><div class="modal-actions-right"><button class="button danger small" data-delete-plan-one="${escapeAttr(plan.id)}" data-plan-date="${escapeAttr(dateKey)}">${oneLabel}</button><button class="button danger" data-delete-plan-series="${escapeAttr(plan.id)}">毎週の予定を削除</button></div>` });
+}
+
+function showRecordForm(existing = null, plan = null) {
+  const record = existing ? { ...existing } : createEmptyRecord();
+  const now = new Date();
+  const startDefault = new Date(now.getTime() - 60 * 60000);
+  const start = record.startedAt ? localDateTimeValue(new Date(record.startedAt)) : localDateTimeValue(startDefault);
+  const end = record.endedAt ? localDateTimeValue(new Date(record.endedAt)) : localDateTimeValue(now);
+  const linkedPlan = plan || (record.scheduleRuleId ? state.scheduleRules.find((item) => item.id === record.scheduleRuleId) : null);
+  const dayKey = record.startedAt ? localDateKey(new Date(record.startedAt)) : localDateKey(now);
+  const dateObj = dateFromKey(dayKey);
+  const options = plansForDate(dateObj, state.scheduleRules, state.scheduleExceptions).filter((item) => !item.isFreeDay);
+  const matching = options.find((item) => item.id === linkedPlan?.id);
+  const body = `<form id="record-form"><input type="hidden" name="id" value="${escapeAttr(record.id)}"><input type="hidden" name="existingMedia" value="${escapeAttr((record.mediaIds || []).join(','))}">
+    <div class="form-grid"><div class="field full"><label for="record-title">活動内容</label><input id="record-title" name="title" required maxlength="100" placeholder="例: Blenderで小物を作った" value="${escapeAttr(record.title || matching?.title || '')}"></div>
+    <div class="field"><label for="record-hobby">趣味</label><select id="record-hobby" name="hobbyId">${hobbyOptions(record.hobbyId || matching?.hobbyId || '')}</select></div>
+    <div class="field"><label for="record-plan">予定との紐づけ</label><select id="record-plan" name="planId"><option value="">予定なし / 自由に記録</option>${options.map((item) => `<option value="${escapeAttr(item.id)}" ${matching?.id === item.id ? 'selected' : ''}>${WEEKDAYS[dateObj.getDay()]} · ${safeText(item.title)}</option>`).join('')}</select></div>
+    <div class="field"><label for="record-start">開始</label><input id="record-start" name="startedAt" type="datetime-local" required value="${escapeAttr(start)}"></div><div class="field"><label for="record-end">終了</label><input id="record-end" name="endedAt" type="datetime-local" required value="${escapeAttr(end)}"></div>
+    <div class="field full"><label for="record-reflection">感想・メモ</label><textarea id="record-reflection" name="reflection" maxlength="4000" placeholder="うまくいったこと、気づいたこと、次にやりたいこと…">${safeText(record.reflection || '')}</textarea></div>
+    <div class="field"><label for="media-category">写真の分類</label><select name="category" id="media-category">${Object.entries(CATEGORY_LABELS).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></div>
+    <div class="field"><label for="record-files">写真・制作物</label><input id="record-files" name="files" type="file" accept="image/*" multiple><div class="field-hint">画像ファイルを追加できます。最大8枚。</div></div>
+    ${existing && record.mediaIds?.length ? `<div class="field full"><label>保存済みの写真</label><div class="photo-strip">${record.mediaIds.map((mediaId)=>`<img data-media-image="${escapeAttr(mediaId)}" alt="活動の写真">`).join('')}</div></div>` : ''}
+    <div class="field full"><div class="notice">記録を保存すると、ChatGPTに共有する相談文を作成できます。既存のChatGPT会話を読み取ることはありません。</div></div></div></form>`;
+  const actions = `<span></span><div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-record">${existing ? '変更を保存' : '記録を保存'}</button></div>`;
+  showModal(existing ? '活動記録を編集' : '活動を記録', body, { actions, wide: true });
+  if (existing) hydrateImages(modalRoot);
+  modalRoot.querySelector('#record-plan')?.addEventListener('change', (event) => {
+      const selectedPlan = options.find((item) => item.id === event.target.value);
+    if (selectedPlan) {
+      modalRoot.querySelector('#record-title').value = selectedPlan.title;
+      modalRoot.querySelector('#record-hobby').value = selectedPlan.hobbyId || '';
+      const date = dateFromKey(dayKey);
+      const setTime = (input, time, fallback) => {
+        if (!time) return;
+        input.value = `${localDateKey(date)}T${time.slice(0,5)}`;
+        if (fallback) input.dataset.fromPlan = '1';
+      };
+      setTime(modalRoot.querySelector('#record-start'), selectedPlan.startTime, true);
+      setTime(modalRoot.querySelector('#record-end'), selectedPlan.endTime, true);
+    }
+  });
+}
+
+function showHobbyForm(hobby = null) {
+  const body = `<form id="hobby-form"><input type="hidden" name="id" value="${escapeAttr(hobby?.id || '')}"><div class="form-grid"><div class="field full"><label for="hobby-name">趣味の名前</label><input id="hobby-name" name="name" required maxlength="40" placeholder="例: Blender" value="${escapeAttr(hobby?.name || '')}"></div><div class="field full"><label for="hobby-color">アクセントカラー</label><input id="hobby-color" type="color" name="color" value="${escapeAttr(hobby?.color || HOBBY_COLORS[state.hobbies.length % HOBBY_COLORS.length])}"></div></div></form>`;
+  showModal(hobby ? '趣味を編集' : '趣味を追加', body, { actions: '<span></span><div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-hobby">保存する</button></div>' });
+}
+
+function showRecordDetail(recordId) {
+  const record = state.records.find((item) => item.id === recordId);
+  if (!record) return;
+  const start = new Date(record.startedAt); const end = new Date(record.endedAt);
+  const photos = (record.mediaIds || []).filter((mediaId) => getMedia(mediaId));
+  const body = `<div class="detail-hero"><div><div class="eyebrow">${safeText(formatDate(start, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))}</div><h2>${safeText(record.title)}</h2><div class="detail-meta">${safeText(hobbyName(record.hobbyId))}　·　${start.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} – ${end.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}　·　${formatDuration(durationMinutes(record))}</div></div><span class="tag">${record.plannedTitle ? `予定: ${safeText(record.plannedTitle)}` : '自由記録'}</span></div>
+    ${record.reflection ? `<div class="detail-section"><div class="detail-label">REFLECTION</div><div class="detail-text">${safeText(record.reflection)}</div></div>` : ''}
+    ${photos.length ? `<div class="detail-section"><div class="detail-label">PHOTOS</div><div class="photo-strip">${photos.map((mediaId)=>`<img data-media-image="${escapeAttr(mediaId)}" data-open-media="${escapeAttr(mediaId)}" alt="活動の写真" style="cursor:zoom-in">`).join('')}</div></div>` : ''}
+    <div class="detail-section"><div class="detail-label">CHATGPT ADVICE</div><div class="field" style="margin-top:8px"><textarea id="record-advice" placeholder="ChatGPTからもらったアドバイスを貼り付けて保存">${safeText(record.advice || '')}</textarea></div><div class="field-hint">助言を保存して、あとから活動記録と一緒に振り返れます。</div></div>`;
+  const actions = `<button class="button danger small" data-action="delete-record" data-record-id="${escapeAttr(record.id)}">削除</button><div class="modal-actions-right"><button class="button small" data-action="edit-record" data-record-id="${escapeAttr(record.id)}">編集</button><button class="button small" data-action="share-record" data-record-id="${escapeAttr(record.id)}">↗ ChatGPTに相談</button><button class="button primary small" data-action="save-advice" data-record-id="${escapeAttr(record.id)}">助言を保存</button></div>`;
+  showModal('活動の詳細', body, { actions, wide: true });
+  hydrateImages(modalRoot);
+}
+
+function showGalleryUpload() {
+  const body = `<form id="gallery-form"><div class="form-grid"><div class="field full"><label for="gallery-files">写真・制作物</label><input id="gallery-files" name="files" type="file" accept="image/*" multiple required><div class="field-hint">写真やスクリーンショットを選択してください。</div></div><div class="field"><label for="gallery-category">分類</label><select id="gallery-category" name="category">${Object.entries(CATEGORY_LABELS).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></div><div class="field"><label for="gallery-date">日付</label><input id="gallery-date" name="date" type="date" value="${localDateKey()}"></div><div class="field full"><label for="gallery-caption">メモ（任意）</label><input id="gallery-caption" name="caption" maxlength="100" placeholder="作品名や、その日のこと"></div></div></form>`;
+  showModal('ギャラリーに追加', body, { actions: '<span></span><div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-gallery">追加する</button></div>' });
+}
+
+async function showMediaDetail(mediaId) {
+  const media = getMedia(mediaId);
+  if (!media) return;
+  const blob = await repo.getBlob(mediaId);
+  if (!blob) { showToast('画像ファイルが見つかりません。'); return; }
+  const url = imageUrls.get(mediaId) || URL.createObjectURL(blob);
+  imageUrls.set(mediaId, url);
+  const body = `<img src="${url}" alt="${safeText(media.fileName || '保存した画像')}" style="display:block;width:100%;max-height:55vh;object-fit:contain;border-radius:12px;background:#0c0b10"><div class="detail-meta">${safeText(CATEGORY_LABELS[media.category] || '写真')} · ${safeText(formatDate(new Date(media.capturedAt || media.createdAt), { year: 'numeric', month: 'long', day: 'numeric' }))}${media.caption ? ` · ${safeText(media.caption)}` : ''}</div>`;
+  showModal(media.caption || media.fileName || '画像', body, { actions: `<button class="button danger small" data-action="delete-media" data-media-id="${escapeAttr(media.id)}">画像を削除</button><div class="modal-actions-right"><button class="button" data-action="close-modal">閉じる</button></div>`, wide: true });
+}
+
+function commit() { repo.save(state); render(); }
+
+function planToRuleFields(formData) {
+  return {
+    title: String(formData.get('title') || '').trim(),
+    hobbyId: formData.get('hobbyId') || '',
+    startTime: formData.get('startTime') || '',
+    endTime: formData.get('endTime') || '',
+    isFreeDay: formData.get('isFreeDay') === 'on',
+  };
+}
+
+function savePlan() {
+  const form = document.querySelector('#plan-form');
+  if (!form.reportValidity()) return;
+  const data = new FormData(form);
+  const existingId = data.get('id');
+  const fields = planToRuleFields(data);
+  if (fields.startTime && fields.endTime && parseMinutes(fields.endTime) <= parseMinutes(fields.startTime)) {
+    showToast('終了時刻は開始時刻より後にしてください。'); return;
+  }
+  if (!fields.isFreeDay && !fields.title) { showToast('予定名を入力してください。'); return; }
+  if (fields.isFreeDay) { fields.title = fields.title || '自由日'; fields.hobbyId = ''; fields.startTime = ''; fields.endTime = ''; }
+  if (!existingId) {
+    const repeat = data.get('repeat') || 'weekly';
+    state.scheduleRules.push({ id: id(), ...fields, repeat, weekday: repeat === 'weekly' ? Number(data.get('weekday')) : null, date: repeat === 'once' ? data.get('onceDate') : null, activeFrom: '', activeUntil: '', createdAt: new Date().toISOString() });
+  } else {
+    const rule = state.scheduleRules.find((item) => item.id === existingId);
+    if (!rule) return;
+    const scope = data.get('scope') || 'series';
+    if (rule.repeat === 'weekly' && scope === 'one') {
+      const date = data.get('date');
+      const previous = state.scheduleExceptions.find((item) => item.ruleId === rule.id && item.date === date);
+      const exception = { id: previous?.id || id(), ruleId: rule.id, date, action: 'override', ...fields };
+      state.scheduleExceptions = state.scheduleExceptions.filter((item) => !(item.ruleId === rule.id && item.date === date));
+      state.scheduleExceptions.push(exception);
+    } else Object.assign(rule, fields, rule.repeat === 'weekly' ? { weekday: Number(data.get('weekday')) } : { date: data.get('onceDate') });
+  }
+  commit(); closeModal(); showToast('予定を保存しました。');
+}
+
+function deletePlanOne(planId, date) {
+  const existing = state.scheduleExceptions.find((item) => item.ruleId === planId && item.date === date);
+  if (existing?.action === 'override') state.scheduleExceptions = state.scheduleExceptions.filter((item) => item.id !== existing.id);
+  else {
+    state.scheduleExceptions = state.scheduleExceptions.filter((item) => !(item.ruleId === planId && item.date === date));
+    state.scheduleExceptions.push({ id: id(), ruleId: planId, date, action: 'skip' });
+  }
+  commit(); closeModal(); showToast('この日の予定を更新しました。');
+}
+
+function deletePlanSeries(planId) {
+  state.scheduleRules = state.scheduleRules.filter((item) => item.id !== planId);
+  state.scheduleExceptions = state.scheduleExceptions.filter((item) => item.ruleId !== planId);
+  commit(); closeModal(); showToast('毎週の予定を削除しました。');
+}
+
+async function saveRecord() {
+  const form = document.querySelector('#record-form');
+  if (!form.reportValidity()) return;
+  const data = new FormData(form);
+  const startValue = data.get('startedAt'); const endValue = data.get('endedAt');
+  const startedAt = new Date(startValue); const endedAt = new Date(endValue);
+  if (!(endedAt > startedAt)) { showToast('終了時刻は開始時刻より後にしてください。'); return; }
+  const title = String(data.get('title') || '').trim();
+  if (!title) { showToast('活動内容を入力してください。'); return; }
+  const recordId = data.get('id');
+  const current = state.records.find((record) => record.id === recordId);
+  const plan = data.get('planId') ? plansForDate(dateFromKey(localDateKey(startedAt)), state.scheduleRules, state.scheduleExceptions).find((item) => item.id === data.get('planId')) : null;
+  const values = {
+    title, hobbyId: data.get('hobbyId') || plan?.hobbyId || '', startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
+    reflection: String(data.get('reflection') || '').trim(), scheduleRuleId: plan?.id || null,
+    plannedTitle: plan?.title || current?.plannedTitle || '',
+    plannedStartAt: plan?.startTime ? `${localDateKey(startedAt)}T${plan.startTime.slice(0,5)}:00` : current?.plannedStartAt || '',
+    plannedEndAt: plan?.endTime ? `${localDateKey(startedAt)}T${plan.endTime.slice(0,5)}:00` : current?.plannedEndAt || '',
+    updatedAt: new Date().toISOString(),
+  };
+  const files = [...(data.getAll('files') || [])].filter((file) => file instanceof File && file.size > 0);
+  if ((current?.mediaIds?.length || 0) + files.length > 8) { showToast('写真は1つの記録につき8枚までです。'); return; }
+  const mediaIds = [...(current?.mediaIds || [])];
+  try {
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const media = await repo.addMedia(file, { fileName: file.name, category: data.get('category'), recordId });
+      state.media.push(media);
+      mediaIds.push(media.id);
+    }
+  } catch (error) { showToast(error.message || '写真を保存できませんでした。'); return; }
+  const record = { ...(current || createEmptyRecord()), ...values, id: recordId, mediaIds };
+  if (current) state.records = state.records.map((item) => item.id === recordId ? record : item);
+  else state.records.unshift(record);
+  commit(); closeModal(); showToast(current ? '記録を更新しました。' : '活動を記録しました。');
+}
+
+function saveHobby() {
+  const form = document.querySelector('#hobby-form'); if (!form.reportValidity()) return;
+  const data = new FormData(form); const name = String(data.get('name') || '').trim();
+  if (!name) return;
+  const hobbyId = data.get('id');
+  if (hobbyId) {
+    const hobby = state.hobbies.find((item) => item.id === hobbyId);
+    if (hobby) Object.assign(hobby, { name, color: data.get('color') });
+  } else state.hobbies.push({ id: id(), name, color: data.get('color') || HOBBY_COLORS[0], createdAt: new Date().toISOString() });
+  commit(); closeModal(); showToast('趣味を保存しました。');
+}
+
+async function saveGallery() {
+  const form = document.querySelector('#gallery-form'); if (!form.reportValidity()) return;
+  const data = new FormData(form); const files = [...data.getAll('files')].filter((file) => file instanceof File && file.size > 0);
+  if (!files.length) { showToast('画像を選択してください。'); return; }
+  if (files.length > 20) { showToast('一度に追加できる画像は20枚までです。'); return; }
+  try {
+    const date = data.get('date') ? dateFromKey(data.get('date')).toISOString() : new Date().toISOString();
+    for (const file of files) {
+      if (!file.type.startsWith('image/')) continue;
+      const media = await repo.addMedia(file, { fileName: file.name, category: data.get('category'), capturedAt: date });
+      media.caption = String(data.get('caption') || '').trim();
+      state.media.push(media);
+    }
+  } catch (error) { showToast(error.message || '画像を保存できませんでした。'); return; }
+  commit(); closeModal(); showToast(`${files.length}枚をギャラリーに追加しました。`);
+}
+
+async function shareRecord(recordId) {
+  const record = state.records.find((item) => item.id === recordId); if (!record) return;
+  const text = buildChatGPTText(record, hobbyName(record.hobbyId));
+  let files = [];
+  try {
+    for (const mediaId of record.mediaIds || []) {
+      const blob = await repo.getBlob(mediaId);
+      if (blob && blob.type.startsWith('image/')) files.push(new File([blob], getMedia(mediaId)?.fileName || `activity-${files.length + 1}.jpg`, { type: blob.type }));
+    }
+  } catch { files = []; }
+  try {
+    if (navigator.share) {
+      const payload = { title: '活動の振り返り', text };
+      if (files.length && navigator.canShare?.({ files })) payload.files = files;
+      if (navigator.canShare?.(payload) !== false) {
+        await navigator.share(payload);
+        showToast('共有メニューを開きました。ChatGPTを選択してください。');
+        return;
+      }
+    }
+  } catch (error) {
+    if (error?.name === 'AbortError') return;
+  }
+  await copyText(text);
+  window.open('https://chatgpt.com/', '_blank', 'noopener,noreferrer');
+  showToast(files.length ? '相談文をコピーしました。画像はギャラリーから共有できます。' : '相談文をコピーしてChatGPTを開きました。');
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; }
+  catch {
+    const area = document.createElement('textarea'); area.value = text; area.style.position = 'fixed'; area.style.opacity = '0'; document.body.append(area); area.select();
+    const success = document.execCommand('copy'); area.remove();
+    if (!success) showModal('ChatGPTに相談する', `<div class="field"><label for="share-prompt">文章をコピーしてChatGPTへ貼り付けてください</label><textarea id="share-prompt" readonly>${safeText(text)}</textarea></div>`, { actions: '<div></div><div class="modal-actions-right"><button class="button" data-action="close-modal">閉じる</button><a class="button primary" href="https://chatgpt.com/" target="_blank" rel="noopener">ChatGPTを開く ↗</a></div>' });
+    return success;
+  }
+  return true;
+}
+
+async function deleteRecord(recordId) {
+  const record = state.records.find((item) => item.id === recordId); if (!record) return;
+  if (!confirm('この活動記録を削除しますか？添付写真も削除されます。')) return;
+  const ids = new Set(record.mediaIds || []);
+  for (const mediaId of ids) { await repo.deleteBlob(mediaId).catch(() => {}); imageUrls.get(mediaId) && URL.revokeObjectURL(imageUrls.get(mediaId)); imageUrls.delete(mediaId); }
+  state.media = state.media.filter((media) => !ids.has(media.id));
+  state.records = state.records.filter((item) => item.id !== recordId);
+  commit(); closeModal(); showToast('活動記録を削除しました。');
+}
+
+async function deleteMedia(mediaId) {
+  const media = getMedia(mediaId); if (!media) return;
+  if (!confirm('この画像を削除しますか？')) return;
+  await repo.deleteBlob(mediaId).catch(() => {});
+  imageUrls.get(mediaId) && URL.revokeObjectURL(imageUrls.get(mediaId)); imageUrls.delete(mediaId);
+  state.media = state.media.filter((item) => item.id !== mediaId);
+  state.records = state.records.map((record) => ({ ...record, mediaIds: (record.mediaIds || []).filter((idValue) => idValue !== mediaId) }));
+  commit(); closeModal(); showToast('画像を削除しました。');
+}
+
+async function exportBackup() {
+  try {
+    const backup = await repo.makeBackup(state);
+    const blob = new Blob([JSON.stringify(backup)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob); const anchor = document.createElement('a');
+    anchor.href = url; anchor.download = `yohaku-backup-${localDateKey()}.json`; anchor.click(); URL.revokeObjectURL(url);
+    showToast('バックアップを書き出しました。');
+  } catch (error) { showToast(error.message || 'バックアップを作成できませんでした。'); }
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  if (!confirm('現在の記録をバックアップで置き換えます。続けますか？')) return;
+  try {
+    const backup = JSON.parse(await file.text());
+    state = await repo.restoreBackup(backup); commit(); showToast('バックアップを復元しました。');
+  } catch (error) { showToast(error.message || 'バックアップを読み込めませんでした。'); }
+}
+
+function deleteHobby(hobbyId) {
+  const hobby = hobbyById(hobbyId); if (!hobby) return;
+  if (!confirm(`「${hobby.name}」を削除しますか？既存の記録は残り、趣味との関連が外れます。`)) return;
+  state.hobbies = state.hobbies.filter((item) => item.id !== hobbyId);
+  state.scheduleRules = state.scheduleRules.map((item) => item.hobbyId === hobbyId ? { ...item, hobbyId: '' } : item);
+  state.scheduleExceptions = state.scheduleExceptions.map((item) => item.hobbyId === hobbyId ? { ...item, hobbyId: '' } : item);
+  state.records = state.records.map((item) => item.hobbyId === hobbyId ? { ...item, hobbyId: '' } : item);
+  commit(); showToast('趣味を削除しました。');
+}
+
+function findPlan(planId, date) {
+  const day = dateFromKey(date);
+  return plansForDate(day, state.scheduleRules, state.scheduleExceptions).find((item) => item.id === planId);
+}
+
+appRoot.addEventListener('click', async (event) => {
+  const target = event.target.closest('button, [data-record-detail], [data-edit-plan], [data-media-detail]');
+  if (!target) return;
+  if (target.dataset.view) { view = target.dataset.view; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (target.dataset.planMenu) { const plan = findPlan(target.dataset.planMenu, target.dataset.planDate || localDateKey()); if (plan) showPlanForm(plan, target.dataset.planDate); return; }
+  if (target.dataset.recordDetail) { showRecordDetail(target.dataset.recordDetail); return; }
+  if (target.dataset.mediaDetail) { await showMediaDetail(target.dataset.mediaDetail); return; }
+  const planTarget = target.dataset.editPlan ? target : target.closest('[data-edit-plan]');
+  if (planTarget) { const plan = findPlan(planTarget.dataset.editPlan, planTarget.dataset.planDate || localDateKey()); if (plan) showPlanForm(plan, planTarget.dataset.planDate); return; }
+  if (target.dataset.action === 'new-record') { showRecordForm(); return; }
+  if (target.dataset.action === 'new-plan') { showPlanForm(null, target.dataset.date || localDateKey()); return; }
+  if (target.dataset.action === 'new-hobby') { showHobbyForm(); return; }
+  if (target.dataset.action === 'close-modal') { closeModal(); return; }
+  if (target.dataset.action === 'save-plan') { savePlan(); return; }
+  if (target.dataset.action === 'delete-plan') { showDeletePlan(target.dataset.planId, target.dataset.planDate); return; }
+  if (target.dataset.confirmDeleteOnce) { state.scheduleRules = state.scheduleRules.filter((item) => item.id !== target.dataset.confirmDeleteOnce); commit(); closeModal(); showToast('予定を削除しました。'); return; }
+  if (target.dataset.deletePlanOne) { deletePlanOne(target.dataset.deletePlanOne, target.dataset.planDate); return; }
+  if (target.dataset.deletePlanSeries) { deletePlanSeries(target.dataset.deletePlanSeries); return; }
+  if (target.dataset.action === 'save-record') { await saveRecord(); return; }
+  if (target.dataset.action === 'save-hobby') { saveHobby(); return; }
+  if (target.dataset.action === 'edit-record') { const record = state.records.find((item) => item.id === target.dataset.recordId); if (record) showRecordForm(record); return; }
+  if (target.dataset.action === 'delete-record') { await deleteRecord(target.dataset.recordId); return; }
+  if (target.dataset.action === 'share-record') { await shareRecord(target.dataset.recordId); return; }
+  if (target.dataset.action === 'save-advice') {
+    const record = state.records.find((item) => item.id === target.dataset.recordId); const advice = document.querySelector('#record-advice')?.value.trim();
+    if (record) { record.advice = advice || ''; record.updatedAt = new Date().toISOString(); commit(); showRecordDetail(record.id); showToast('助言を保存しました。'); } return;
+  }
+  if (target.dataset.action === 'gallery-upload') { showGalleryUpload(); return; }
+  if (target.dataset.action === 'save-gallery') { await saveGallery(); return; }
+  if (target.dataset.action === 'delete-media') { await deleteMedia(target.dataset.mediaId); return; }
+  if (target.dataset.action === 'backup') { await exportBackup(); return; }
+  if (target.dataset.action === 'restore') { document.querySelector('#backup-file')?.click(); return; }
+  if (target.dataset.action === 'install-pwa') {
+    if (installPrompt) { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); }
+    else showToast('iPhoneはSafariの共有メニューから「ホーム画面に追加」を選んでください。'); return;
+  }
+  if (target.dataset.action === 'week-prev') { weekOffset--; render(); return; }
+  if (target.dataset.action === 'week-next') { weekOffset++; render(); return; }
+  if (target.dataset.action === 'week-today') { weekOffset = 0; render(); return; }
+  if (target.dataset.action === 'report-prev') { reportOffset--; render(); return; }
+  if (target.dataset.action === 'report-next') { reportOffset++; render(); return; }
+  if (target.dataset.action === 'report-current') { reportOffset = 0; render(); return; }
+  if (target.dataset.period) { reportPeriod = target.dataset.period; reportOffset = 0; render(); return; }
+  if (target.dataset.galleryFilter) { galleryFilter = target.dataset.galleryFilter; render(); return; }
+  if (target.dataset.editHobby) { showHobbyForm(hobbyById(target.dataset.editHobby)); return; }
+  if (target.dataset.deleteHobby) { deleteHobby(target.dataset.deleteHobby); return; }
+});
+
+appRoot.addEventListener('change', (event) => {
+  if (event.target.id === 'history-hobby-filter') { historyHobbyFilter = event.target.value; render(); return; }
+  if (event.target.dataset.hobbyColor) {
+    const hobby = hobbyById(event.target.dataset.hobbyColor);
+    if (hobby) { hobby.color = event.target.value; commit(); showToast('色を更新しました。'); }
+  }
+});
+
+appRoot.addEventListener('click', (event) => {
+  if (event.target.matches('[data-open-media]')) showMediaDetail(event.target.dataset.openMedia);
+});
+
+modalRoot.addEventListener('click', (event) => {
+  if (event.target.matches('[data-close-modal]')) closeModal();
+  if (event.target.matches('[data-open-media]')) showMediaDetail(event.target.dataset.openMedia);
+});
+modalRoot.addEventListener('submit', (event) => event.preventDefault());
+
+document.addEventListener('change', (event) => {
+  if (event.target.id === 'backup-file') importBackup(event.target.files?.[0]);
+});
+
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeModal(); });
+
+window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; if (view === 'settings') render(); });
+window.addEventListener('appinstalled', () => { installPrompt = null; showToast('ホーム画面に追加しました。'); });
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+render();
