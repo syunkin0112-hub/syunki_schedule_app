@@ -150,6 +150,9 @@ $$;
 create or replace function public.check_media_record_owner()
 returns trigger language plpgsql set search_path = public as $$
 begin
+  if left(new.object_path, char_length(new.user_id::text) + 1) <> (new.user_id::text || '/') then
+    raise exception 'object path must start with the owning user id';
+  end if;
   if new.record_id is not null and not exists (
     select 1 from public.activity_records where id = new.record_id and user_id = new.user_id
   ) then raise exception 'activity record must belong to the same user'; end if;
@@ -167,7 +170,7 @@ drop trigger if exists activity_record_owner on public.activity_records;
 create trigger activity_record_owner before insert or update of user_id, hobby_id, schedule_rule_id on public.activity_records
   for each row execute function public.check_activity_record_owner();
 drop trigger if exists media_record_owner on public.media_assets;
-create trigger media_record_owner before insert or update of user_id, record_id on public.media_assets
+create trigger media_record_owner before insert or update of user_id, record_id, object_path on public.media_assets
   for each row execute function public.check_media_record_owner();
 
 create index if not exists hobbies_owner_sort on public.hobbies(user_id, sort_order);
@@ -212,8 +215,8 @@ create policy "media asset owner access" on public.media_assets for all to authe
   using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
 
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('activity-media', 'activity-media', false, 10485760, array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/avif'])
-on conflict (id) do update set public = false, file_size_limit = 10485760;
+values ('activity-media', 'activity-media', false, 10485760, array['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/avif', 'image/gif', 'image/bmp', 'image/tiff'])
+on conflict (id) do update set public = false, file_size_limit = 10485760, allowed_mime_types = excluded.allowed_mime_types;
 
 drop policy if exists "private media owner read" on storage.objects;
 create policy "private media owner read" on storage.objects for select to authenticated

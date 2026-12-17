@@ -10,7 +10,7 @@ Node.js 20以降があれば追加のパッケージなしで起動できます�
 node server.mjs
 ```
 
-`http://localhost:4173` を開きます。ローカルの記録・画像は、そのブラウザーのLocal StorageとIndexedDBに保存されます。別端末との同期はまだ有効になっていません。
+`http://localhost:4173` を開きます。未ログイン時の記録・画像は、そのブラウザーのLocal StorageとIndexedDBに保存されます。Supabaseへ接続すると、ログイン後の記録はクラウドと同期され、PC・iPhone間で共有できます。
 
 PWAのインストールにはHTTPSが必要です。Cloudflare PagesなどHTTPS対応の静的ホスティングへ配置すると、iPhoneのSafariから「共有 → ホーム画面に追加」を利用できます。ローカルサーバーをLAN越しに開くHTTP URLはiPhoneのインストール先として扱えません。
 
@@ -22,6 +22,7 @@ PWAのインストールにはHTTPSが必要です。Cloudflare PagesなどHTTPS
 - 活動履歴、趣味や用途ごとのギャラリー
 - 週別・月別の活動時間・回数と、予定に紐づいた実績の振り返り
 - 写真を含むJSONバックアップの書き出し・復元
+- Supabase Auth・Postgres・非公開Storageへの同期（設定画面で接続）
 - PWAのService Workerによるアプリシェルのキャッシュ
 - ChatGPT向け相談文のコピーと、対応端末でのOS共有シート呼び出し
 
@@ -31,7 +32,16 @@ PWAのインストールにはHTTPSが必要です。Cloudflare PagesなどHTTPS
 
 写真本体はIndexedDBに置き、JSONにはバックアップ時だけBase64として含めます。大きな画像が多い場合は、バックアップファイルも大きくなるため、定期的にPCへ保存してください。
 
-Supabaseの初期テーブルとRLS・非公開画像バケットの案は`supabase/schema.sql`にあります。**この初期版の画面はまだSupabaseへ接続せず、認証・クラウド同期・サーバー側バックアップも未実装です。** SQLは接続先で実行する前に確認してください。テーブルは複数利用者を前提に`user_id`を持ち、所有者単位でRLSを設定しています。
+Supabaseへの接続手順:
+
+1. Supabaseでプロジェクトを作成し、SQL Editorで`supabase/schema.sql`を実行します。
+2. AuthenticationのURL設定に、公開サイトURLと`http://localhost:4173`を追加します。メール確認を有効にした場合は、確認後にアプリへ戻ってログインしてください。
+3. アプリの「設定 → クラウド同期」にProject URLと公開用publishable key（旧プロジェクトではanon key）を入力して、アカウントを作成します。
+4. PCとiPhoneの両方で同じProject URL・公開キー・アカウントを使います。変更後は自動で同期し、起動時・オンライン復帰時にも同期します。「同期する」から手動同期もできます。
+
+両端末に別々のローカル記録がある場合、初回同期時にクラウド側を使うか、両方をまとめるか選べます。同期は別端末の新しい記録を取り込み、オフライン中の変更は端末に保存して再接続後に送ります。画像は1枚10MBまでです。
+
+テーブルは複数利用者を想定した`user_id`とRLSを持ち、画像バケットは非公開です。画面はpublishable/anon keyしか受け付けず、secret/service_role keyを拒否します。公開キーはブラウザーやモバイルアプリに含まれる公開情報で、実際の所有者制御はユーザーJWTとRLSが行います。アクセス用トークンは各端末のLocal Storageに保存されます。クラウド同期とは別に、写真込みJSONバックアップも定期的に保存してください。
 
 ## ChatGPT共有
 
@@ -39,9 +49,8 @@ Supabaseの初期テーブルとRLS・非公開画像バケットの案は`supab
 
 ## 将来の拡張順
 
-1. Supabase Auth・Postgres・Private StorageのRepository実装を追加し、Webとモバイルで同じデータモデルを利用
-2. Cloudflare Pages等へHTTPSで配置し、実機iPhoneでPWAと共有を確認
-3. CapacitorのiOS/Androidプロジェクトを追加し、Repositoryと共有・画像ピッカーをプラグイン層から呼び出す
-4. 一般公開前にアカウント管理、利用規約・プライバシー表示、削除・移行、運用バックアップを整える
+1. Cloudflare Pages等へHTTPSで配置し、実機iPhoneでPWA・認証・写真共有を確認
+2. CapacitorのiOS/Androidプロジェクトを追加し、共有・画像ピッカーをプラグイン層から呼び出す
+3. 一般公開前にアカウント登録の制御、利用規約・プライバシー表示、削除・移行、運用バックアップを整える
 
 ネイティブアプリ専用の保存形式やブラウザー専用DB APIを画面に直書きせず、同じJSONデータ契約を維持する方針です。現在のPWA機能と標準APIを利用しつつ、カメラ・ファイル共有などOS機能が必要になったときにCapacitor用アダプターへ差し替えます。

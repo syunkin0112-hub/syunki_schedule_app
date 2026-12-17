@@ -1,5 +1,5 @@
-const CACHE_NAME = 'yohaku-shell-v1';
-const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/src/styles.css', '/src/app.js', '/src/domain.js', '/src/repository.js'];
+const CACHE_NAME = 'yohaku-shell-v3';
+const SHELL = ['/', '/index.html', '/manifest.webmanifest', '/icon.svg', '/apple-touch-icon.png', '/icon-192.png', '/icon-512.png', '/src/styles.css', '/src/app.js', '/src/domain.js', '/src/repository.js', '/src/supabase.js'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));

@@ -5,9 +5,17 @@ import {
   buildChatGPTText, safeText, escapeAttr,
 } from './domain.js';
 import { createRepository, createEmptyRecord } from './repository.js';
+import { SupabaseGateway, readCloudConfig, writeCloudConfig, cloudHasData, combineInitialStates } from './supabase.js';
 
 const repo = createRepository();
 let state = repo.load();
+let cloudConfig = readCloudConfig();
+let cloudGateway = null;
+let cloudSyncTimer = null;
+let cloudSyncing = false;
+let cloudSyncQueued = false;
+let stateRevision = 0;
+let pendingCloudSetup = null;
 let view = 'home';
 let weekOffset = 0;
 let reportPeriod = 'week';
@@ -19,6 +27,30 @@ let installPrompt = null;
 const imageUrls = new Map();
 const appRoot = document.querySelector('#app');
 const modalRoot = document.querySelector('#modal-root');
+const LOCAL_OWNER_KEY = 'yohaku.local.cloud-owner';
+
+try { if (cloudConfig) cloudGateway = new SupabaseGateway(cloudConfig); } catch { cloudGateway = null; }
+function cloneState(value) { return JSON.parse(JSON.stringify(value)); }
+function reconcileConcurrentEdits(inFlightLocal, currentLocal, syncedRemote) {
+  const result = combineInitialStates(currentLocal, syncedRemote);
+  for (const key of ['hobbies', 'scheduleRules', 'scheduleExceptions', 'records', 'media']) {
+    const currentIds = new Set(currentLocal[key].map((item) => item.id));
+    const deletedDuringSync = new Set(inFlightLocal[key].filter((item) => !currentIds.has(item.id)).map((item) => item.id));
+    if (deletedDuringSync.size) result[key] = result[key].filter((item) => !deletedDuringSync.has(item.id));
+  }
+  return result;
+}
+function snapshotStorageKey(userId) { return `yohaku.supabase.snapshot.${userId}`; }
+function readCloudSnapshot(userId) {
+  try { return JSON.parse(localStorage.getItem(snapshotStorageKey(userId)) || 'null'); }
+  catch { return null; }
+}
+function writeCloudSnapshot(userId, value) {
+  try { localStorage.setItem(snapshotStorageKey(userId), JSON.stringify(value)); }
+  catch { showToast('同期の基準データを保存できませんでした。バックアップを書き出してください。'); }
+}
+function localCloudOwner() { return localStorage.getItem(LOCAL_OWNER_KEY) || ''; }
+function setLocalCloudOwner(userId) { localStorage.setItem(LOCAL_OWNER_KEY, userId); }
 
 const NAV = [
   ['home', 'ホーム', '⌂'], ['schedule', '週間予定', '▦'], ['history', '活動記録', '◷'],
@@ -59,7 +91,7 @@ function shell(content) {
       <div class="brand"><span class="brand-mark">☾</span><div class="brand-copy"><div class="brand-name">余白</div><div class="brand-sub">FREE TIME JOURNAL</div></div></div>
       <div class="nav-label">WORKSPACE</div>
       ${navMarkup()}
-      <div class="sidebar-bottom"><div class="side-note"><div class="side-note-kicker">A LITTLE SPACE</div><p>好きなことに使った時間は、きっと明日の自分をつくる。</p><button data-view="reports">今週を振り返る　↗</button></div><div class="side-footer"><span class="status-dot"></span><span>このブラウザーに保存中</span></div></div>
+      <div class="sidebar-bottom"><div class="side-note"><div class="side-note-kicker">A LITTLE SPACE</div><p>好きなことに使った時間は、きっと明日の自分をつくる。</p><button data-view="reports">今週を振り返る　↗</button></div><div class="side-footer"><span class="status-dot"></span><span>${cloudGateway?.session?.user?.id ? 'クラウド同期中' : 'このブラウザーに保存中'}</span></div></div>
     </aside>
     <main class="main-area">
       <header class="topbar"><div class="topbar-left"><div><div class="page-kicker">YOUR PERSONAL SPACE</div><div class="page-title">${current?.[1] || 'ホーム'}</div></div></div><div class="topbar-actions"><span class="date-chip">${safeText(formatDate(today, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'short' }))}</span><span class="avatar">Y</span></div></header>
@@ -201,6 +233,12 @@ function rangeDays(start, end) {
   return values;
 }
 
+function cloudPanelMarkup() {
+  const user = cloudGateway?.session?.user;
+  if (user?.id) return `<section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">クラウド同期</h2><p class="panel-subtitle">PCとiPhoneで同じ記録を使えます。</p></div><span class="tag" style="color:var(--green)">接続中</span></div><div class="notice">${safeText(user.email || 'Supabaseアカウント')} でログイン中です。写真も非公開ストレージへ同期します。</div><div class="setting-row"><div><div class="setting-label">今すぐ同期</div><div class="setting-desc">別の端末の更新を取り込みます。</div></div><button class="button small" data-action="cloud-sync">同期する</button></div><div class="setting-row"><div><div class="setting-label">ログアウト</div><div class="setting-desc">端末内のキャッシュは残ります。</div></div><button class="button small" data-action="cloud-signout">ログアウト</button></div></section>`;
+  return `<section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">クラウド同期</h2><p class="panel-subtitle">Supabaseに接続してPCとiPhoneの記録を同期。</p></div><span class="tag">未接続</span></div><form id="cloud-form"><div class="form-grid"><div class="field full"><label for="cloud-url">Supabase Project URL</label><input id="cloud-url" name="url" type="url" required placeholder="https://your-project.supabase.co" value="${escapeAttr(cloudConfig?.url || '')}"></div><div class="field full"><label for="cloud-key">公開用 publishable / anon key</label><input id="cloud-key" name="anonKey" type="password" required autocomplete="off" placeholder="sb_publishable_…" value="${escapeAttr(cloudConfig?.anonKey || '')}"><div class="field-hint">Dashboard → Project Settings → API Keys の公開用キーを使います。secret / service_role keyは入力しないでください。</div></div><div class="field"><label for="cloud-email">メールアドレス</label><input id="cloud-email" name="email" type="email" required autocomplete="username"></div><div class="field"><label for="cloud-password">パスワード</label><input id="cloud-password" name="password" type="password" required minlength="8" autocomplete="current-password"></div><div class="field full"><div class="field-hint">最初にSupabaseへ接続するときは「アカウント作成」。メール確認が有効なら、確認後にログインします。同じアカウントで各端末にログインしてください。</div></div><div class="field"><button class="button primary" type="button" data-action="cloud-signin">ログインして同期</button></div><div class="field"><button class="button" type="button" data-action="cloud-signup">アカウント作成</button></div></div></form></section>`;
+}
+
 function settingsPage() {
   const timezone = state.profile?.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone;
   return `<div class="section-heading"><div><div class="eyebrow">YOUR SPACE, YOUR RULES</div><h1>設定</h1><p class="welcome-copy">データを管理して、使いやすく整える。</p></div></div>
@@ -208,7 +246,7 @@ function settingsPage() {
       ${state.hobbies.length ? state.hobbies.map((hobby) => `<div class="setting-row"><div class="hobby-admin"><input class="color-input" type="color" value="${escapeAttr(hobbyColor(hobby.id))}" data-hobby-color="${escapeAttr(hobby.id)}" aria-label="${safeText(hobby.name)}の色"><span class="hobby-admin-name">${safeText(hobby.name)}</span></div><div><button class="icon-btn" data-edit-hobby="${escapeAttr(hobby.id)}" aria-label="趣味を編集">✎</button> <button class="icon-btn" data-delete-hobby="${escapeAttr(hobby.id)}" aria-label="趣味を削除">×</button></div></div>`).join('') : `<div class="muted" style="padding:14px 0;font-size:10px">趣味を追加すると、活動を分類して振り返れます。</div>`}
       <div class="setting-row"><div><div class="setting-label">タイムゾーン</div><div class="setting-desc">活動時刻の表示と日付集計に使います。</div></div><span class="tag">${safeText(timezone)}</span></div>
     </section>
-    <div class="column"><section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">データとバックアップ</h2><p class="panel-subtitle">写真も含めて保存・復元できます。</p></div></div><div class="notice">現在はこのブラウザー内にデータを保存しています。別の端末と同期するには、将来のSupabase接続設定が必要です。</div><div class="setting-row"><div><div class="setting-label">バックアップを書き出す</div><div class="setting-desc">JSONファイルに記録と写真を含めます。</div></div><button class="button small" data-action="backup">書き出す</button></div><div class="setting-row"><div><div class="setting-label">バックアップを復元</div><div class="setting-desc">この端末のデータをバックアップで置き換えます。</div></div><button class="button small" data-action="restore">ファイル選択</button></div><input id="backup-file" type="file" accept="application/json,.json" hidden></section>
+    <div class="column">${cloudPanelMarkup()}<section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">データとバックアップ</h2><p class="panel-subtitle">写真も含めて保存・復元できます。</p></div></div><div class="notice">バックアップはこの端末にも保存してください。クラウド同期は別端末の記録を取り込みますが、独立したバックアップの代わりにはなりません。</div><div class="setting-row"><div><div class="setting-label">バックアップを書き出す</div><div class="setting-desc">JSONファイルに記録と写真を含めます。</div></div><button class="button small" data-action="backup">書き出す</button></div><div class="setting-row"><div><div class="setting-label">バックアップを復元</div><div class="setting-desc">この端末のデータをバックアップで置き換えます。</div></div><button class="button small" data-action="restore">ファイル選択</button></div><input id="backup-file" type="file" accept="application/json,.json" hidden></section>
       <section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">ホーム画面に追加</h2><p class="panel-subtitle">アプリのようにすばやく開けます。</p></div></div><div class="setting-desc install-tip">Safariの共有ボタンから「ホーム画面に追加」を選択してください。</div><div class="setting-desc">iPhone: Safariの共有ボタン → ホーム画面に追加。PC: ブラウザーのアドレスバーにあるインストールアイコンから追加できます。HTTPSで開いたときに利用できます。</div><div class="spacer-8"></div><button class="button small" data-action="install-pwa" ${installPrompt ? '' : 'disabled'}>アプリをインストール</button></section>
       <section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">アプリについて</h2><p class="panel-subtitle">余白 — 自由時間ログ</p></div><span class="tag">v0.1</span></div><div class="setting-desc">Web標準APIで構成しています。共通JSONデータ形式を維持し、将来のCapacitorアプリ化や保存先の移行に備えます。</div></section></div></div>`;
 }
@@ -248,7 +286,14 @@ function showModal(title, body, { actions = '', wide = false, className = '' } =
   modalRoot.querySelector('.modal')?.addEventListener('click', (event) => event.stopPropagation());
 }
 
-function closeModal() { modalRoot.innerHTML = ''; }
+function closeModal() {
+  if (pendingCloudSetup && !cloudGateway) {
+    const gateway = pendingCloudSetup.gateway;
+    pendingCloudSetup = null;
+    gateway?.signOut().catch(() => {});
+  }
+  modalRoot.innerHTML = '';
+}
 function hobbyOptions(selected = '') { return `<option value="">趣味を選択（任意）</option>${state.hobbies.map((hobby) => `<option value="${escapeAttr(hobby.id)}" ${selected === hobby.id ? 'selected' : ''}>${safeText(hobby.name)}</option>`).join('')}`; }
 
 function showPlanForm(plan = null, dateKey = localDateKey()) {
@@ -370,7 +415,148 @@ async function showMediaDetail(mediaId) {
   showModal(media.caption || media.fileName || '画像', body, { actions: `<button class="button danger small" data-action="delete-media" data-media-id="${escapeAttr(media.id)}">画像を削除</button><div class="modal-actions-right"><button class="button" data-action="close-modal">閉じる</button></div>`, wide: true });
 }
 
-function commit() { repo.save(state); render(); }
+function commit() {
+  stateRevision += 1;
+  repo.save(state);
+  render();
+  if (cloudGateway?.session?.user?.id) queueCloudSync();
+}
+
+function queueCloudSync() {
+  clearTimeout(cloudSyncTimer);
+  cloudSyncTimer = setTimeout(() => syncCloud({ manual: false }), 700);
+}
+
+async function syncCloud({ manual = false } = {}) {
+  const userId = cloudGateway?.session?.user?.id;
+  if (!userId) { if (manual) showToast('先にSupabaseへログインしてください。'); return; }
+  if (cloudSyncing) { cloudSyncQueued = true; return; }
+  cloudSyncing = true;
+  try {
+    do {
+      cloudSyncQueued = false;
+      const revisionAtStart = stateRevision;
+      const localCopy = cloneState(state);
+      const baseline = readCloudSnapshot(userId);
+      const merged = await cloudGateway.syncState(baseline, localCopy, repo);
+      writeCloudSnapshot(userId, merged);
+      if (revisionAtStart === stateRevision) {
+        state = merged;
+        repo.save(state);
+        render();
+      } else {
+        state = reconcileConcurrentEdits(localCopy, state, merged);
+        repo.save(state);
+        cloudSyncQueued = true;
+      }
+    } while (cloudSyncQueued);
+    if (manual) showToast('PCとiPhoneの記録を同期しました。');
+  } catch (error) {
+    if (manual || navigator.onLine) showToast(`同期できませんでした。端末内の記録は保存済みです。${error.message ? ` ${error.message}` : ''}`);
+  } finally {
+    cloudSyncing = false;
+  }
+}
+
+function initialCloudChoice(remote, gateway, ownerMismatch = false) {
+  pendingCloudSetup = { remote, gateway, ownerMismatch };
+  if (ownerMismatch) {
+    showModal('別のアカウントの記録があります', '<p class="muted" style="font-size:11px;line-height:1.8">この端末には前のSupabaseアカウントの記録が残っています。アカウント間で記録を混ぜないため、クラウド側の記録に切り替えます。前のアカウントの未同期データが必要な場合は、先にログインし直してバックアップしてください。</p>', { actions: '<button class="button" data-action="close-modal">キャンセル</button><div class="modal-actions-right"><button class="button primary" data-action="cloud-use-remote">このアカウントの記録を読み込む</button></div>' });
+    return;
+  }
+  showModal('同期するデータを選ぶ', '<p class="muted" style="font-size:11px;line-height:1.8">この端末とSupabaseの両方に記録があります。初回だけ、どちらの記録を使うか選んでください。</p><div class="notice">「両方をまとめる」は同じIDの記録は端末側を優先し、別々の記録は両方残します。</div>', { actions: '<button class="button" data-action="cloud-use-remote">クラウドの記録を使う</button><div class="modal-actions-right"><button class="button primary" data-action="cloud-merge">両方をまとめる</button></div>' });
+}
+
+async function finishInitialCloudChoice(mode) {
+  if (!pendingCloudSetup) return;
+  const { remote, gateway, ownerMismatch } = pendingCloudSetup;
+  const local = repo.load();
+  const userId = gateway.session.user.id;
+  cloudGateway = gateway;
+  if (mode === 'remote') {
+    if (ownerMismatch) {
+      try {
+        await repo.clearMedia();
+        for (const [mediaId, url] of imageUrls) URL.revokeObjectURL(url);
+        imageUrls.clear();
+        for (const media of remote.media) await repo.putBlob(media.id, await gateway.download(media.objectPath));
+      } catch (error) {
+        await gateway.signOut().catch(() => {});
+        cloudGateway = null; pendingCloudSetup = null; modalRoot.innerHTML = '';
+        showToast(error.message || 'クラウドの画像を読み込めませんでした。');
+        return;
+      }
+    }
+    state = remote;
+    repo.save(state);
+    setLocalCloudOwner(userId);
+    writeCloudSnapshot(userId, remote);
+    stateRevision += 1;
+    pendingCloudSetup = null;
+    closeModal(); render(); showToast('クラウドの記録を読み込みました。');
+    return;
+  }
+  state = combineInitialStates(local, remote);
+  setLocalCloudOwner(userId);
+  repo.save(state);
+  writeCloudSnapshot(userId, remote);
+  stateRevision += 1;
+  pendingCloudSetup = null;
+  closeModal(); render();
+  await syncCloud({ manual: true });
+}
+
+async function connectCloud(signUp = false) {
+  const form = document.querySelector('#cloud-form');
+  if (!form?.reportValidity()) return;
+  const data = new FormData(form);
+  const email = String(data.get('email') || '').trim();
+  const password = String(data.get('password') || '');
+  try {
+    cloudConfig = { url: String(data.get('url') || '').trim(), anonKey: String(data.get('anonKey') || '').trim() };
+    const gateway = new SupabaseGateway(cloudConfig);
+    cloudConfig = gateway.config;
+    writeCloudConfig(cloudConfig);
+    if (signUp) {
+      const result = await gateway.signUp(email, password);
+      if (!result?.access_token) {
+        cloudGateway = null; render(); showToast('確認メールを送信しました。メール確認後、この画面からログインしてください。'); return;
+      }
+    } else await gateway.signIn(email, password);
+    const remote = await gateway.pullState(repo);
+    const local = repo.load();
+    const previousOwner = localCloudOwner();
+    if (previousOwner && previousOwner !== gateway.session.user.id && cloudHasData(local)) {
+      initialCloudChoice(remote, gateway, true);
+      return;
+    }
+    const hasLocal = cloudHasData(local);
+    const hasRemote = cloudHasData(remote);
+    if (hasLocal && hasRemote) { initialCloudChoice(remote, gateway); return; }
+    state = hasRemote ? remote : combineInitialStates(local, remote);
+    cloudGateway = gateway;
+    setLocalCloudOwner(gateway.session.user.id);
+    repo.save(state);
+    writeCloudSnapshot(gateway.session.user.id, remote);
+    stateRevision += 1;
+    render();
+    if (!hasRemote && hasLocal) await syncCloud({ manual: true });
+    else showToast(hasRemote ? 'クラウドの記録を読み込みました。' : 'Supabaseへ接続しました。');
+  } catch (error) {
+    cloudGateway = null;
+    render();
+    showToast(error.message || 'Supabaseへ接続できませんでした。URL・キー・SQL設定を確認してください。');
+  }
+}
+
+async function disconnectCloud() {
+  if (!cloudGateway) return;
+  try { await cloudGateway.signOut(); }
+  catch { /* The local session is cleared even when the network is unavailable. */ }
+  cloudGateway = null;
+  render();
+  showToast('ログアウトしました。この端末の記録は残っています。');
+}
 
 function planToRuleFields(formData) {
   return {
@@ -406,7 +592,7 @@ function savePlan() {
       const exception = { id: previous?.id || id(), ruleId: rule.id, date, action: 'override', ...fields };
       state.scheduleExceptions = state.scheduleExceptions.filter((item) => !(item.ruleId === rule.id && item.date === date));
       state.scheduleExceptions.push(exception);
-    } else Object.assign(rule, fields, rule.repeat === 'weekly' ? { weekday: Number(data.get('weekday')) } : { date: data.get('onceDate') });
+  } else Object.assign(rule, fields, rule.repeat === 'weekly' ? { weekday: Number(data.get('weekday')) } : { date: data.get('onceDate') }, { updatedAt: new Date().toISOString() });
   }
   commit(); closeModal(); showToast('予定を保存しました。');
 }
@@ -424,6 +610,7 @@ function deletePlanOne(planId, date) {
 function deletePlanSeries(planId) {
   state.scheduleRules = state.scheduleRules.filter((item) => item.id !== planId);
   state.scheduleExceptions = state.scheduleExceptions.filter((item) => item.ruleId !== planId);
+  state.records = state.records.map((record) => record.scheduleRuleId === planId ? { ...record, scheduleRuleId: null, updatedAt: new Date().toISOString() } : record);
   commit(); closeModal(); showToast('毎週の予定を削除しました。');
 }
 
@@ -449,6 +636,7 @@ async function saveRecord() {
   };
   const files = [...(data.getAll('files') || [])].filter((file) => file instanceof File && file.size > 0);
   if ((current?.mediaIds?.length || 0) + files.length > 8) { showToast('写真は1つの記録につき8枚までです。'); return; }
+  if (files.some((file) => file.size > 10 * 1024 * 1024)) { showToast('画像は1枚10MB以下にしてください。クラウド保存の上限です。'); return; }
   const mediaIds = [...(current?.mediaIds || [])];
   try {
     for (const file of files) {
@@ -481,6 +669,7 @@ async function saveGallery() {
   const data = new FormData(form); const files = [...data.getAll('files')].filter((file) => file instanceof File && file.size > 0);
   if (!files.length) { showToast('画像を選択してください。'); return; }
   if (files.length > 20) { showToast('一度に追加できる画像は20枚までです。'); return; }
+  if (files.some((file) => file.size > 10 * 1024 * 1024)) { showToast('画像は1枚10MB以下にしてください。クラウド保存の上限です。'); return; }
   try {
     const date = data.get('date') ? dateFromKey(data.get('date')).toISOString() : new Date().toISOString();
     for (const file of files) {
@@ -601,7 +790,12 @@ appRoot.addEventListener('click', async (event) => {
   if (target.dataset.action === 'close-modal') { closeModal(); return; }
   if (target.dataset.action === 'save-plan') { savePlan(); return; }
   if (target.dataset.action === 'delete-plan') { showDeletePlan(target.dataset.planId, target.dataset.planDate); return; }
-  if (target.dataset.confirmDeleteOnce) { state.scheduleRules = state.scheduleRules.filter((item) => item.id !== target.dataset.confirmDeleteOnce); commit(); closeModal(); showToast('予定を削除しました。'); return; }
+  if (target.dataset.confirmDeleteOnce) {
+    const deletedId = target.dataset.confirmDeleteOnce;
+    state.scheduleRules = state.scheduleRules.filter((item) => item.id !== deletedId);
+    state.records = state.records.map((record) => record.scheduleRuleId === deletedId ? { ...record, scheduleRuleId: null, updatedAt: new Date().toISOString() } : record);
+    commit(); closeModal(); showToast('予定を削除しました。'); return;
+  }
   if (target.dataset.deletePlanOne) { deletePlanOne(target.dataset.deletePlanOne, target.dataset.planDate); return; }
   if (target.dataset.deletePlanSeries) { deletePlanSeries(target.dataset.deletePlanSeries); return; }
   if (target.dataset.action === 'save-record') { await saveRecord(); return; }
@@ -618,6 +812,12 @@ appRoot.addEventListener('click', async (event) => {
   if (target.dataset.action === 'delete-media') { await deleteMedia(target.dataset.mediaId); return; }
   if (target.dataset.action === 'backup') { await exportBackup(); return; }
   if (target.dataset.action === 'restore') { document.querySelector('#backup-file')?.click(); return; }
+  if (target.dataset.action === 'cloud-signin') { await connectCloud(false); return; }
+  if (target.dataset.action === 'cloud-signup') { await connectCloud(true); return; }
+  if (target.dataset.action === 'cloud-sync') { await syncCloud({ manual: true }); return; }
+  if (target.dataset.action === 'cloud-signout') { await disconnectCloud(); return; }
+  if (target.dataset.action === 'cloud-use-remote') { await finishInitialCloudChoice('remote'); return; }
+  if (target.dataset.action === 'cloud-merge') { await finishInitialCloudChoice('merge'); return; }
   if (target.dataset.action === 'install-pwa') {
     if (installPrompt) { installPrompt.prompt(); await installPrompt.userChoice; installPrompt = null; render(); }
     else showToast('iPhoneはSafariの共有メニューから「ホーム画面に追加」を選んでください。'); return;
@@ -641,6 +841,7 @@ appRoot.addEventListener('change', (event) => {
     if (hobby) { hobby.color = event.target.value; commit(); showToast('色を更新しました。'); }
   }
 });
+appRoot.addEventListener('submit', (event) => event.preventDefault());
 
 appRoot.addEventListener('click', (event) => {
   if (event.target.matches('[data-open-media]')) showMediaDetail(event.target.dataset.openMedia);
@@ -660,6 +861,10 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape') cl
 
 window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; if (view === 'settings') render(); });
 window.addEventListener('appinstalled', () => { installPrompt = null; showToast('ホーム画面に追加しました。'); });
+window.addEventListener('online', () => { if (cloudGateway?.session?.user?.id) queueCloudSync(); });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('/sw.js').catch(() => {});
 render();
+if (cloudGateway?.session?.user?.id && readCloudSnapshot(cloudGateway.session.user.id) && navigator.onLine) {
+  setTimeout(() => syncCloud({ manual: false }), 1000);
+}

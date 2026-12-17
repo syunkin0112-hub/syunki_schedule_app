@@ -33,7 +33,7 @@ http.createServer(async (request, response) => {
       'Referrer-Policy': 'same-origin',
       'X-Frame-Options': 'DENY',
       'Permissions-Policy': 'geolocation=(), microphone=(), camera=(self)',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self'; connect-src 'self' https://*.supabase.co http://localhost:* http://127.0.0.1:*; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
     });
     response.end(request.method === 'HEAD' ? undefined : contents);
   } catch {

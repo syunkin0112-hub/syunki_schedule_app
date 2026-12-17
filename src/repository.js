@@ -80,6 +80,10 @@ export class LocalRepository {
     await mediaTransaction('readwrite', (store) => store.delete(mediaId));
   }
 
+  async clearMedia() {
+    await mediaTransaction('readwrite', (store) => store.clear());
+  }
+
   async makeBackup(state) {
     const files = [];
     for (const media of state.media || []) {
