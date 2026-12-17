@@ -117,15 +117,15 @@ export function recordsGroupedByHobby(records) {
   return map;
 }
 
-export function buildChatGPTText(record, hobbyName = '自由時間') {
+export function buildChatGPTText(record, activityName = '未分類') {
   const duration = formatDuration(durationMinutes(record));
   const start = record.startedAt ? new Date(record.startedAt) : null;
   const end = record.endedAt ? new Date(record.endedAt) : null;
   const lines = [
     '次の活動について、振り返りと次に試せる小さなアイデアを提案してください。',
     '',
-    `活動: ${record.title || hobbyName}`,
-    `趣味: ${hobbyName}`,
+    `活動: ${record.title || activityName}`,
+    `活動の内容: ${activityName}`,
     `日時: ${start ? formatDate(start, { year: 'numeric', month: 'long', day: 'numeric' }) : '未記録'}${start ? ` ${start.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}` : ''}${end ? `–${end.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}` : ''}`,
     `活動時間: ${duration}`,
   ];

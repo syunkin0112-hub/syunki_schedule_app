@@ -140,6 +140,7 @@ export function createEmptyRecord() {
   return {
     id: id(),
     hobbyId: '',
+    activityCategory: '',
     title: '',
     startedAt: '',
     endedAt: '',

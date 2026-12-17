@@ -63,6 +63,7 @@ create table if not exists public.activity_records (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   hobby_id uuid references public.hobbies(id) on delete set null,
+  activity_category text check (activity_category in ('blender', 'icono', 'game', 'chatgpt', 'book', 'photo', 'other')),
   schedule_rule_id uuid references public.schedule_rules(id) on delete set null,
   title text not null check (char_length(title) between 1 and 100),
   started_at timestamptz not null,

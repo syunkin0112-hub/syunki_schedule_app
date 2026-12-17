@@ -199,7 +199,7 @@ export class SupabaseGateway {
         startTime: item.start_time?.slice(0, 5) || '', endTime: item.end_time?.slice(0, 5) || '', isFreeDay: item.is_free_day,
       })),
       records: records.map((item) => ({
-        id: item.id, hobbyId: item.hobby_id || '', scheduleRuleId: item.schedule_rule_id || null,
+        id: item.id, hobbyId: item.hobby_id || '', activityCategory: item.activity_category || '', scheduleRuleId: item.schedule_rule_id || null,
         title: item.title, startedAt: item.started_at, endedAt: item.ended_at, reflection: item.reflection || '',
         advice: item.advice || '', plannedTitle: item.planned_title || '',
         plannedStartAt: item.planned_start_at || '', plannedEndAt: item.planned_end_at || '',
@@ -320,6 +320,7 @@ function stateToRows(state, userId) {
     })),
     records: state.records.map((item) => ({
       id: item.id, user_id: userId, hobby_id: val(item.hobbyId), schedule_rule_id: val(item.scheduleRuleId),
+      activity_category: val(item.activityCategory),
       title: item.title, started_at: item.startedAt, ended_at: item.endedAt, reflection: item.reflection || '',
       advice: item.advice || '', planned_title: item.plannedTitle || '',
       planned_start_at: val(item.plannedStartAt), planned_end_at: val(item.plannedEndAt),
