@@ -57,11 +57,20 @@ const NAV = [
   ['gallery', 'ギャラリー', '▧'], ['reports', 'レポート', '◩'], ['settings', '設定', '⚙'],
 ];
 
-const CATEGORY_LABELS = { blender: 'Blender', icono: 'icono', game: 'ゲーム', photo: '写真', other: 'その他' };
-const CATEGORY_ICONS = { blender: '◈', icono: '✳', game: '⌘', photo: '◌', other: '✦' };
+const CATEGORY_LABELS = { blender: 'Blender', icono: 'icono', game: 'ゲーム', chatgpt: 'ChatGPT', book: '本', photo: '写真', other: 'その他' };
+const CATEGORY_ICONS = { blender: '◈', icono: '✳', game: '⌘', chatgpt: '✧', book: '▤', photo: '◌', other: '✦' };
 
 function hobbyById(hobbyId) { return state.hobbies.find((hobby) => hobby.id === hobbyId); }
 function hobbyName(hobbyId) { return hobbyById(hobbyId)?.name || '自由時間'; }
+function activityCategoryForPlan(plan) {
+  if (CATEGORY_LABELS[plan?.activityCategory]) return plan.activityCategory;
+  const legacyName = hobbyById(plan?.hobbyId)?.name?.trim().toLocaleLowerCase();
+  return Object.entries(CATEGORY_LABELS).find(([key, label]) => key === legacyName || label.toLocaleLowerCase() === legacyName)?.[0] || '';
+}
+function activityCategoryName(plan) {
+  const category = activityCategoryForPlan(plan);
+  return CATEGORY_LABELS[category] || (plan?.hobbyId ? hobbyName(plan.hobbyId) : '未分類');
+}
 function hobbyColor(hobbyId) {
   const color = hobbyById(hobbyId)?.color || '#a58aff';
   return /^#[0-9a-f]{6}$/i.test(color) ? color : '#a58aff';
@@ -111,7 +120,7 @@ function statCard(label, value, unit, foot, glyph) {
 
 function planRow(plan, dateKey = localDateKey()) {
   const time = plan.isFreeDay ? '—' : plan.startTime ? `${timeLabel(plan.startTime)}${plan.endTime ? ` – ${timeLabel(plan.endTime)}` : ''}` : '時間未定';
-  const meta = plan.isFreeDay ? '予定を入れず、好きな時間に' : `${hobbyName(plan.hobbyId)}${plan.isOverride ? ' · この日の変更' : ''}`;
+  const meta = plan.isFreeDay ? '予定を入れず、好きな時間に' : `${activityCategoryName(plan)}${plan.isOverride ? ' · この日の変更' : ''}`;
   return `<div class="schedule-item" data-edit-plan="${escapeAttr(plan.id)}" data-plan-date="${escapeAttr(dateKey)}">
     <div class="schedule-time">${safeText(time)}<small>${plan.repeat === 'weekly' ? '毎週' : 'この日'}</small></div>
     <div class="schedule-line" style="background:${escapeAttr(hobbyColor(plan.hobbyId))}"></div>
@@ -172,14 +181,13 @@ function schedulePage() {
   const end = new Date(days[6]);
   const label = `${start.getFullYear()}年 ${start.getMonth() + 1}月 ${start.getDate()}日 – ${end.getMonth() + 1}月 ${end.getDate()}日`;
   return `<div class="section-heading"><div><div class="eyebrow">PLAN YOUR EVENINGS</div><h1>週間スケジュール</h1><p class="welcome-copy">繰り返しの予定も、その日だけの予定も。</p></div><div class="section-actions"><div class="week-nav"><button class="icon-btn" data-action="week-prev" aria-label="前の週">‹</button><span class="week-label">${safeText(label)}</span><button class="icon-btn" data-action="week-next" aria-label="次の週">›</button><button class="button small" data-action="week-today">今週</button></div><button class="button primary" data-action="new-plan" data-date="${localDateKey(days[0])}">＋ 予定を追加</button></div></div>
-    ${state.hobbies.length ? '' : `<div class="notice" style="margin-bottom:14px">予定を登録する前に、設定から趣味を追加すると整理しやすくなります。</div>`}
     <div class="week-grid">${days.map((date) => {
       const key = localDateKey(date);
       const plans = plansForDate(date, state.scheduleRules, state.scheduleExceptions);
       const free = plans.some((plan) => plan.isFreeDay);
-      return `<section class="day-card ${key === localDateKey() ? 'is-today' : ''}"><div class="day-card-head"><div class="day-name">${WEEKDAYS[date.getDay()]}${key === localDateKey() ? ' · 今日' : ''}</div><div class="day-number">${date.getDate()}</div></div><div class="day-events">${plans.filter((plan) => !plan.isFreeDay).map((plan) => `<div class="day-event" data-edit-plan="${escapeAttr(plan.id)}" data-plan-date="${key}"><div class="day-event-time">${safeText(plan.startTime ? `${timeLabel(plan.startTime)}${plan.endTime ? ` – ${timeLabel(plan.endTime)}` : ''}` : '時間未定')}</div><div class="day-event-title">${safeText(plan.title)}</div><div class="day-event-hobby">${safeText(hobbyName(plan.hobbyId))}</div></div>`).join('')}${free ? '<div class="free-label">☾　自由日</div>' : ''}${!plans.length ? '<div class="muted" style="padding:9px 2px;font-size:9px">予定なし</div>' : ''}</div><button class="add-day" data-action="new-plan" data-date="${key}">＋ 追加</button></section>`;
+      return `<section class="day-card ${key === localDateKey() ? 'is-today' : ''}"><div class="day-card-head"><div class="day-name">${WEEKDAYS[date.getDay()]}${key === localDateKey() ? ' · 今日' : ''}</div><div class="day-number">${date.getDate()}</div></div><div class="day-events">${plans.filter((plan) => !plan.isFreeDay).map((plan) => `<div class="day-event" data-edit-plan="${escapeAttr(plan.id)}" data-plan-date="${key}"><div class="day-event-time">${safeText(plan.startTime ? `${timeLabel(plan.startTime)}${plan.endTime ? ` – ${timeLabel(plan.endTime)}` : ''}` : '時間未定')}</div><div class="day-event-title">${safeText(plan.title)}</div><div class="day-event-hobby">${safeText(activityCategoryName(plan))}</div></div>`).join('')}${free ? '<div class="free-label">☾　自由日</div>' : ''}${!plans.length ? '<div class="muted" style="padding:9px 2px;font-size:9px">予定なし</div>' : ''}</div><button class="add-day" data-action="new-plan" data-date="${key}">＋ 追加</button></section>`;
     }).join('')}</div>
-    <section class="panel panel-pad" style="margin-top:16px"><div class="panel-head"><div><h2 class="panel-title">毎週の予定</h2><p class="panel-subtitle">予定カードから個別の日だけ変更できます。</p></div></div>${state.scheduleRules.length ? `<div class="schedule-list">${[...state.scheduleRules].sort((a,b) => Number(a.weekday ?? 7) - Number(b.weekday ?? 7) || (parseMinutes(a.startTime) ?? 0) - (parseMinutes(b.startTime) ?? 0)).map((rule) => `<div class="schedule-item" data-edit-plan="${escapeAttr(rule.id)}" data-plan-date="${rule.repeat === 'once' ? rule.date : localDateKey(weekDates(new Date(), 0).find((day) => day.getDay() === Number(rule.weekday)) || new Date())}"><div class="schedule-time">${rule.repeat === 'weekly' ? `毎週${WEEKDAYS[rule.weekday]}` : safeText(rule.date)}<small>${rule.startTime ? timeLabel(rule.startTime) : '時間未定'}</small></div><div class="schedule-line" style="background:${escapeAttr(hobbyColor(rule.hobbyId))}"></div><div><div class="schedule-name">${safeText(rule.title || '自由日')}</div><div class="schedule-meta">${safeText(rule.isFreeDay ? '自由日' : hobbyName(rule.hobbyId))}</div></div><button class="icon-btn" aria-label="予定を編集">···</button></div>`).join('')}</div>` : emptyState('▦', 'まだ予定がありません', '毎週の楽しみや、たまの自由日を登録してみましょう。', '<button class="button small" data-action="new-plan" data-date="' + localDateKey() + '">＋ 予定を作る</button>')}</section>`;
+    <section class="panel panel-pad" style="margin-top:16px"><div class="panel-head"><div><h2 class="panel-title">毎週の予定</h2><p class="panel-subtitle">予定カードから個別の日だけ変更できます。</p></div></div>${state.scheduleRules.length ? `<div class="schedule-list">${[...state.scheduleRules].sort((a,b) => Number(a.weekday ?? 7) - Number(b.weekday ?? 7) || (parseMinutes(a.startTime) ?? 0) - (parseMinutes(b.startTime) ?? 0)).map((rule) => `<div class="schedule-item" data-edit-plan="${escapeAttr(rule.id)}" data-plan-date="${rule.repeat === 'once' ? rule.date : localDateKey(weekDates(new Date(), 0).find((day) => day.getDay() === Number(rule.weekday)) || new Date())}"><div class="schedule-time">${rule.repeat === 'weekly' ? `毎週${WEEKDAYS[rule.weekday]}` : safeText(rule.date)}<small>${rule.startTime ? timeLabel(rule.startTime) : '時間未定'}</small></div><div class="schedule-line" style="background:${escapeAttr(hobbyColor(rule.hobbyId))}"></div><div><div class="schedule-name">${safeText(rule.title || '自由日')}</div><div class="schedule-meta">${safeText(rule.isFreeDay ? '自由日' : activityCategoryName(rule))}</div></div><button class="icon-btn" data-plan-menu="${escapeAttr(rule.id)}" data-plan-date="${rule.repeat === 'once' ? escapeAttr(rule.date) : escapeAttr(localDateKey(weekDates(new Date(), 0).find((day) => day.getDay() === Number(rule.weekday)) || new Date()))}" aria-label="予定を操作">···</button></div>`).join('')}</div>` : emptyState('▦', 'まだ予定がありません', '毎週の楽しみや、たまの自由日を登録してみましょう。', '<button class="button small" data-action="new-plan" data-date="' + localDateKey() + '">＋ 予定を作る</button>')}</section>`;
 }
 
 function historyPage() {
@@ -305,7 +313,7 @@ function showPlanForm(plan = null, dateKey = localDateKey()) {
   const recurrence = isEdit ? `<div class="field"><label>繰り返し</label><input disabled value="${isWeekly ? '毎週' : 'この日だけ'}"></div>` : `<div class="field"><label>繰り返し</label><select name="repeat"><option value="weekly">毎週</option><option value="once">この日だけ</option></select></div>`;
   const body = `<form id="plan-form"><input type="hidden" name="id" value="${escapeAttr(plan?.id || '')}"><input type="hidden" name="date" value="${escapeAttr(displayedDate)}"><input type="hidden" name="exceptionId" value="${escapeAttr(plan?.exceptionId || '')}">
     <div class="form-grid">${scopeOptions}<div class="field full"><label for="plan-title">予定名</label><input name="title" id="plan-title" maxlength="80" placeholder="例: Blenderでモデリング" value="${escapeAttr(plan?.title || '')}"></div>
-    <div class="field"><label for="plan-hobby">趣味</label><select name="hobbyId" id="plan-hobby">${hobbyOptions(plan?.hobbyId || '')}</select></div>${recurrence}
+    <div class="field"><label for="plan-category">活動の内容</label><select name="activityCategory" id="plan-category"><option value="">選択してください（任意）</option>${Object.entries(CATEGORY_LABELS).map(([key, label]) => `<option value="${key}" ${activityCategoryForPlan(plan) === key ? 'selected' : ''}>${label}</option>`).join('')}</select></div>${recurrence}
     <div class="field" data-repeat-fields="date" style="${isWeekly ? 'display:none' : ''}"><label for="plan-date">日付</label><input type="date" name="onceDate" id="plan-date" value="${escapeAttr(displayedDate)}"></div>
     <div class="field" data-repeat-fields="weekday" style="${isWeekly || !isEdit ? '' : 'display:none'}"><label for="plan-weekday">曜日</label><select name="weekday" id="plan-weekday">${WEEKDAYS.map((day,index)=>`<option value="${index}" ${index === dayOfWeek ? 'selected' : ''}>${day}曜日</option>`).join('')}</select></div>
     <div class="field"><label for="plan-start">開始時刻</label><input type="time" name="startTime" id="plan-start" value="${escapeAttr(plan?.startTime || '')}"></div><div class="field"><label for="plan-end">終了時刻</label><input type="time" name="endTime" id="plan-end" value="${escapeAttr(plan?.endTime || '')}"></div>
@@ -338,21 +346,15 @@ function showDeletePlan(planId, dateKey) {
   showModal('削除する範囲', '<p class="muted" style="font-size:11px;line-height:1.8">毎週の予定全体を削除するか、この日だけ予定を取り消せます。</p>', { actions: `<button class="button" data-action="close-modal">やめる</button><div class="modal-actions-right"><button class="button danger small" data-delete-plan-one="${escapeAttr(plan.id)}" data-plan-date="${escapeAttr(dateKey)}">${oneLabel}</button><button class="button danger" data-delete-plan-series="${escapeAttr(plan.id)}">毎週の予定を削除</button></div>` });
 }
 
-function showRecordForm(existing = null, plan = null) {
+function showRecordForm(existing = null) {
   const record = existing ? { ...existing } : createEmptyRecord();
   const now = new Date();
   const startDefault = new Date(now.getTime() - 60 * 60000);
   const start = record.startedAt ? localDateTimeValue(new Date(record.startedAt)) : localDateTimeValue(startDefault);
   const end = record.endedAt ? localDateTimeValue(new Date(record.endedAt)) : localDateTimeValue(now);
-  const linkedPlan = plan || (record.scheduleRuleId ? state.scheduleRules.find((item) => item.id === record.scheduleRuleId) : null);
-  const dayKey = record.startedAt ? localDateKey(new Date(record.startedAt)) : localDateKey(now);
-  const dateObj = dateFromKey(dayKey);
-  const options = plansForDate(dateObj, state.scheduleRules, state.scheduleExceptions).filter((item) => !item.isFreeDay);
-  const matching = options.find((item) => item.id === linkedPlan?.id);
   const body = `<form id="record-form"><input type="hidden" name="id" value="${escapeAttr(record.id)}"><input type="hidden" name="existingMedia" value="${escapeAttr((record.mediaIds || []).join(','))}">
-    <div class="form-grid"><div class="field full"><label for="record-title">活動内容</label><input id="record-title" name="title" required maxlength="100" placeholder="例: Blenderで小物を作った" value="${escapeAttr(record.title || matching?.title || '')}"></div>
-    <div class="field"><label for="record-hobby">趣味</label><select id="record-hobby" name="hobbyId">${hobbyOptions(record.hobbyId || matching?.hobbyId || '')}</select></div>
-    <div class="field"><label for="record-plan">予定との紐づけ</label><select id="record-plan" name="planId"><option value="">予定なし / 自由に記録</option>${options.map((item) => `<option value="${escapeAttr(item.id)}" ${matching?.id === item.id ? 'selected' : ''}>${WEEKDAYS[dateObj.getDay()]} · ${safeText(item.title)}</option>`).join('')}</select></div>
+    <div class="form-grid"><div class="field full"><label for="record-title">活動内容</label><input id="record-title" name="title" required maxlength="100" placeholder="例: Blenderで小物を作った" value="${escapeAttr(record.title || '')}"></div>
+    <div class="field"><label for="record-hobby">趣味</label><select id="record-hobby" name="hobbyId">${hobbyOptions(record.hobbyId || '')}</select></div>
     <div class="field"><label for="record-start">開始</label><input id="record-start" name="startedAt" type="datetime-local" required value="${escapeAttr(start)}"></div><div class="field"><label for="record-end">終了</label><input id="record-end" name="endedAt" type="datetime-local" required value="${escapeAttr(end)}"></div>
     <div class="field full"><label for="record-reflection">感想・メモ</label><textarea id="record-reflection" name="reflection" maxlength="4000" placeholder="うまくいったこと、気づいたこと、次にやりたいこと…">${safeText(record.reflection || '')}</textarea></div>
     <div class="field"><label for="media-category">写真の分類</label><select name="category" id="media-category">${Object.entries(CATEGORY_LABELS).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></div>
@@ -362,21 +364,6 @@ function showRecordForm(existing = null, plan = null) {
   const actions = `<span></span><div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-record">${existing ? '変更を保存' : '記録を保存'}</button></div>`;
   showModal(existing ? '活動記録を編集' : '活動を記録', body, { actions, wide: true });
   if (existing) hydrateImages(modalRoot);
-  modalRoot.querySelector('#record-plan')?.addEventListener('change', (event) => {
-      const selectedPlan = options.find((item) => item.id === event.target.value);
-    if (selectedPlan) {
-      modalRoot.querySelector('#record-title').value = selectedPlan.title;
-      modalRoot.querySelector('#record-hobby').value = selectedPlan.hobbyId || '';
-      const date = dateFromKey(dayKey);
-      const setTime = (input, time, fallback) => {
-        if (!time) return;
-        input.value = `${localDateKey(date)}T${time.slice(0,5)}`;
-        if (fallback) input.dataset.fromPlan = '1';
-      };
-      setTime(modalRoot.querySelector('#record-start'), selectedPlan.startTime, true);
-      setTime(modalRoot.querySelector('#record-end'), selectedPlan.endTime, true);
-    }
-  });
 }
 
 function showHobbyForm(hobby = null) {
@@ -560,7 +547,8 @@ async function disconnectCloud() {
 function planToRuleFields(formData) {
   return {
     title: String(formData.get('title') || '').trim(),
-    hobbyId: formData.get('hobbyId') || '',
+    activityCategory: formData.get('activityCategory') || '',
+    hobbyId: '',
     startTime: formData.get('startTime') || '',
     endTime: formData.get('endTime') || '',
     isFreeDay: formData.get('isFreeDay') === 'on',
@@ -577,7 +565,7 @@ function savePlan() {
     showToast('終了時刻は開始時刻より後にしてください。'); return;
   }
   if (!fields.isFreeDay && !fields.title) { showToast('予定名を入力してください。'); return; }
-  if (fields.isFreeDay) { fields.title = fields.title || '自由日'; fields.hobbyId = ''; fields.startTime = ''; fields.endTime = ''; }
+  if (fields.isFreeDay) { fields.title = fields.title || '自由日'; fields.activityCategory = ''; fields.hobbyId = ''; fields.startTime = ''; fields.endTime = ''; }
   if (!existingId) {
     const repeat = data.get('repeat') || 'weekly';
     state.scheduleRules.push({ id: id(), ...fields, repeat, weekday: repeat === 'weekly' ? Number(data.get('weekday')) : null, date: repeat === 'once' ? data.get('onceDate') : null, activeFrom: '', activeUntil: '', createdAt: new Date().toISOString() });
@@ -585,6 +573,11 @@ function savePlan() {
     const rule = state.scheduleRules.find((item) => item.id === existingId);
     if (!rule) return;
     const scope = data.get('scope') || 'series';
+    if (!fields.activityCategory) {
+      const date = data.get('date');
+      const oldOverride = scope === 'one' ? state.scheduleExceptions.find((item) => item.ruleId === rule.id && item.date === date && item.action === 'override') : null;
+      fields.hobbyId = oldOverride?.hobbyId || rule.hobbyId || '';
+    }
     if (rule.repeat === 'weekly' && scope === 'one') {
       const date = data.get('date');
       const previous = state.scheduleExceptions.find((item) => item.ruleId === rule.id && item.date === date);
@@ -624,13 +617,12 @@ async function saveRecord() {
   if (!title) { showToast('活動内容を入力してください。'); return; }
   const recordId = data.get('id');
   const current = state.records.find((record) => record.id === recordId);
-  const plan = data.get('planId') ? plansForDate(dateFromKey(localDateKey(startedAt)), state.scheduleRules, state.scheduleExceptions).find((item) => item.id === data.get('planId')) : null;
   const values = {
-    title, hobbyId: data.get('hobbyId') || plan?.hobbyId || '', startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
-    reflection: String(data.get('reflection') || '').trim(), scheduleRuleId: plan?.id || null,
-    plannedTitle: plan?.title || current?.plannedTitle || '',
-    plannedStartAt: plan?.startTime ? `${localDateKey(startedAt)}T${plan.startTime.slice(0,5)}:00` : current?.plannedStartAt || '',
-    plannedEndAt: plan?.endTime ? `${localDateKey(startedAt)}T${plan.endTime.slice(0,5)}:00` : current?.plannedEndAt || '',
+    title, hobbyId: data.get('hobbyId') || '', startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
+    reflection: String(data.get('reflection') || '').trim(), scheduleRuleId: current?.scheduleRuleId || null,
+    plannedTitle: current?.plannedTitle || '',
+    plannedStartAt: current?.plannedStartAt || '',
+    plannedEndAt: current?.plannedEndAt || '',
     updatedAt: new Date().toISOString(),
   };
   const files = [...(data.getAll('files') || [])].filter((file) => file instanceof File && file.size > 0);
@@ -771,7 +763,8 @@ function deleteHobby(hobbyId) {
 
 function findPlan(planId, date) {
   const day = dateFromKey(date);
-  return plansForDate(day, state.scheduleRules, state.scheduleExceptions).find((item) => item.id === planId);
+  return plansForDate(day, state.scheduleRules, state.scheduleExceptions).find((item) => item.id === planId)
+    || state.scheduleRules.find((item) => item.id === planId);
 }
 
 document.addEventListener('click', async (event) => {

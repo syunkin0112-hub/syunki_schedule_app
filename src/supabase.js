@@ -187,7 +187,7 @@ export class SupabaseGateway {
       profile: { displayName: profiles[0]?.display_name || '', timezone: profiles[0]?.timezone || 'UTC' },
       hobbies: hobbies.map((item) => ({ id: item.id, name: item.name, color: item.color, createdAt: item.created_at, sortOrder: item.sort_order })),
       scheduleRules: rules.map((item) => ({
-        id: item.id, userId: item.user_id, hobbyId: item.hobby_id || '', title: item.title,
+        id: item.id, userId: item.user_id, hobbyId: item.hobby_id || '', activityCategory: item.activity_category || '', title: item.title,
         repeat: item.repeat, weekday: item.weekday, date: item.scheduled_date,
         startTime: item.start_time?.slice(0, 5) || '', endTime: item.end_time?.slice(0, 5) || '',
         isFreeDay: item.is_free_day, activeFrom: item.active_from, activeUntil: item.active_until,
@@ -195,7 +195,7 @@ export class SupabaseGateway {
       })),
       scheduleExceptions: exceptions.map((item) => ({
         id: item.id, userId: item.user_id, ruleId: item.rule_id, date: item.occurrence_date,
-        action: item.action, title: item.title, hobbyId: item.hobby_id || '',
+        action: item.action, title: item.title, hobbyId: item.hobby_id || '', activityCategory: item.activity_category || '',
         startTime: item.start_time?.slice(0, 5) || '', endTime: item.end_time?.slice(0, 5) || '', isFreeDay: item.is_free_day,
       })),
       records: records.map((item) => ({
@@ -306,6 +306,7 @@ function stateToRows(state, userId) {
     })),
     scheduleRules: state.scheduleRules.map((item) => ({
       id: item.id, user_id: userId, hobby_id: val(item.hobbyId), title: item.title,
+      activity_category: val(item.activityCategory),
       repeat: item.repeat || 'weekly', weekday: item.repeat === 'weekly' ? Number(item.weekday) : null,
       scheduled_date: item.repeat === 'once' ? val(item.date) : null,
       start_time: val(item.startTime), end_time: val(item.endTime), is_free_day: Boolean(item.isFreeDay),
@@ -314,7 +315,7 @@ function stateToRows(state, userId) {
     })),
     scheduleExceptions: state.scheduleExceptions.map((item) => ({
       id: item.id, user_id: userId, rule_id: item.ruleId, occurrence_date: item.date,
-      action: item.action, title: val(item.title), hobby_id: val(item.hobbyId),
+      action: item.action, title: val(item.title), hobby_id: val(item.hobbyId), activity_category: val(item.activityCategory),
       start_time: val(item.startTime), end_time: val(item.endTime), is_free_day: item.isFreeDay ?? null,
     })),
     records: state.records.map((item) => ({
