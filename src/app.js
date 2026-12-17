@@ -283,7 +283,6 @@ function showToast(message) {
 
 function showModal(title, body, { actions = '', wide = false, className = '' } = {}) {
   modalRoot.innerHTML = `<div class="modal-backdrop" data-close-modal><section class="modal ${wide ? 'wide' : ''} ${className}" role="dialog" aria-modal="true" aria-label="${safeText(title)}"><div class="modal-head"><h2>${safeText(title)}</h2><button class="icon-btn" data-action="close-modal" aria-label="閉じる">×</button></div><div class="modal-body">${body}</div>${actions ? `<div class="modal-actions">${actions}</div>` : ''}</section></div>`;
-  modalRoot.querySelector('.modal')?.addEventListener('click', (event) => event.stopPropagation());
 }
 
 function closeModal() {
@@ -775,7 +774,9 @@ function findPlan(planId, date) {
   return plansForDate(day, state.scheduleRules, state.scheduleExceptions).find((item) => item.id === planId);
 }
 
-appRoot.addEventListener('click', async (event) => {
+document.addEventListener('click', async (event) => {
+  if (!(event.target instanceof Element)) return;
+  if (!appRoot.contains(event.target) && !modalRoot.contains(event.target)) return;
   const target = event.target.closest('button, [data-record-detail], [data-edit-plan], [data-media-detail]');
   if (!target) return;
   if (target.dataset.view) { view = target.dataset.view; render(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
