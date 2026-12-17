@@ -107,6 +107,19 @@ function groupRecordsByActivityCategory(records) {
 function activityCategoryOptions(selected = '') {
   return `<option value="">選択してください（任意）</option>${Object.entries(CATEGORY_LABELS).map(([key, label]) => `<option value="${key}" ${selected === key ? 'selected' : ''}>${label}</option>`).join('')}`;
 }
+function photoCategorySelection(record) {
+  const categories = [...new Set((record?.mediaIds || []).map((mediaId) => {
+    const category = getMedia(mediaId)?.category || 'photo';
+    return CATEGORY_LABELS[category] ? category : 'other';
+  }))];
+  if (!categories.length) return { value: 'photo', mixed: false };
+  return categories.length === 1 ? { value: categories[0], mixed: false } : { value: '', mixed: true };
+}
+function photoCategoryOptions(record) {
+  const selection = photoCategorySelection(record);
+  const placeholder = selection.mixed ? '複数の分類（選択すると全写真を変更）' : '写真の分類を選択';
+  return `<option value="" ${selection.mixed ? 'selected' : ''}>${placeholder}</option>${Object.entries(CATEGORY_LABELS).map(([key, label]) => `<option value="${key}" ${selection.value === key ? 'selected' : ''}>${label}</option>`).join('')}`;
+}
 function hobbyColor(hobbyId) {
   const color = hobbyById(hobbyId)?.color || '#a58aff';
   return /^#[0-9a-f]{6}$/i.test(color) ? color : '#a58aff';
@@ -393,7 +406,8 @@ function showRecordForm(existing = null) {
     <div class="field"><label for="record-category">活動の内容</label><select id="record-category" name="activityCategory">${activityCategoryOptions(activityCategoryForRecord(record))}</select></div>
     <div class="field"><label for="record-start">開始</label><input id="record-start" name="startedAt" type="datetime-local" required value="${escapeAttr(start)}"></div><div class="field"><label for="record-end">終了</label><input id="record-end" name="endedAt" type="datetime-local" required value="${escapeAttr(end)}"></div>
     <div class="field full"><label for="record-reflection">感想・メモ</label><textarea id="record-reflection" name="reflection" maxlength="4000" placeholder="うまくいったこと、気づいたこと、次にやりたいこと…">${safeText(record.reflection || '')}</textarea></div>
-    <div class="field"><label for="media-category">写真の分類</label><select name="category" id="media-category">${Object.entries(CATEGORY_LABELS).map(([key,label])=>`<option value="${key}">${label}</option>`).join('')}</select></div>
+    <div class="field"><label for="media-category">写真の分類</label><select name="category" id="media-category">${photoCategoryOptions(record)}</select><div class="field-hint">選んだ分類は、この記録に保存済みの写真と今回追加する写真に反映されます。</div></div>
+    <div class="field full"><label class="check-line"><input type="checkbox" name="syncCategories" checked>活動の内容と写真の分類を連動させる</label><div class="field-hint">チェック中は、どちらかを選ぶともう一方も同じ分類になります。別々にしたいときはチェックを外してください。</div></div>
     <div class="field"><label for="record-files">写真・制作物</label><input id="record-files" name="files" type="file" accept="image/*" multiple><div class="field-hint">画像ファイルを追加できます。最大8枚。</div></div>
     ${existing && record.mediaIds?.length ? `<div class="field full"><label>保存済みの写真</label><div class="photo-strip">${record.mediaIds.map((mediaId)=>`<img data-media-image="${escapeAttr(mediaId)}" alt="活動の写真">`).join('')}</div></div>` : ''}
     <div class="field full"><div class="notice">記録を保存すると、ChatGPTに共有する相談文を作成できます。既存のChatGPT会話を読み取ることはありません。</div></div></div></form>`;
@@ -654,6 +668,7 @@ async function saveRecord() {
   const recordId = data.get('id');
   const current = state.records.find((record) => record.id === recordId);
   const activityCategory = data.get('activityCategory') || '';
+  const photoCategory = data.get('category') || '';
   const values = {
     title, activityCategory, hobbyId: current?.hobbyId || '', startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
     reflection: String(data.get('reflection') || '').trim(), scheduleRuleId: current?.scheduleRuleId || null,
@@ -663,17 +678,24 @@ async function saveRecord() {
     updatedAt: new Date().toISOString(),
   };
   const files = [...(data.getAll('files') || [])].filter((file) => file instanceof File && file.size > 0);
+  if (files.length && !photoCategory) { showToast('追加する写真の分類を選択してください。'); return; }
   if ((current?.mediaIds?.length || 0) + files.length > 8) { showToast('写真は1つの記録につき8枚までです。'); return; }
   if (files.some((file) => file.size > 10 * 1024 * 1024)) { showToast('画像は1枚10MB以下にしてください。クラウド保存の上限です。'); return; }
   const mediaIds = [...(current?.mediaIds || [])];
+  const newMediaItems = [];
   try {
     for (const file of files) {
       if (!file.type.startsWith('image/')) continue;
-      const media = await repo.addMedia(file, { fileName: file.name, category: data.get('category'), recordId });
-      state.media.push(media);
+      const media = await repo.addMedia(file, { fileName: file.name, category: photoCategory, recordId });
+      newMediaItems.push(media);
       mediaIds.push(media.id);
     }
   } catch (error) { showToast(error.message || '写真を保存できませんでした。'); return; }
+  const existingMediaIds = new Set(current?.mediaIds || []);
+  if (photoCategory && existingMediaIds.size) {
+    state.media = state.media.map((media) => existingMediaIds.has(media.id) ? { ...media, category: photoCategory } : media);
+  }
+  state.media.push(...newMediaItems);
   const record = { ...(current || createEmptyRecord()), ...values, id: recordId, mediaIds };
   if (current) state.records = state.records.map((item) => item.id === recordId ? record : item);
   else state.records.unshift(record);
@@ -881,6 +903,23 @@ appRoot.addEventListener('click', (event) => {
 modalRoot.addEventListener('click', (event) => {
   if (event.target.matches('[data-close-modal]')) closeModal();
   if (event.target.matches('[data-open-media]')) showMediaDetail(event.target.dataset.openMedia);
+});
+modalRoot.addEventListener('change', (event) => {
+  const form = event.target.closest('#record-form');
+  if (!form) return;
+  if (event.target.matches('[name="syncCategories"]')) {
+    if (event.target.checked) {
+      const category = form.elements.activityCategory.value || form.elements.category.value;
+      if (category) {
+        form.elements.activityCategory.value = category;
+        form.elements.category.value = category;
+      }
+    }
+    return;
+  }
+  if (!event.target.matches('#record-category, #media-category') || !form.elements.syncCategories.checked || !event.target.value) return;
+  const other = event.target.id === 'record-category' ? form.elements.category : form.elements.activityCategory;
+  other.value = event.target.value;
 });
 modalRoot.addEventListener('submit', (event) => event.preventDefault());
 
