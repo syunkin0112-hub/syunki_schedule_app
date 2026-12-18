@@ -200,7 +200,7 @@ export class SupabaseGateway {
       })),
       records: records.map((item) => ({
         id: item.id, hobbyId: item.hobby_id || '', activityCategory: item.activity_category || '', scheduleRuleId: item.schedule_rule_id || null,
-        title: item.title, startedAt: item.started_at, endedAt: item.ended_at, reflection: item.reflection || '',
+        title: item.title, startedAt: item.started_at, endedAt: item.ended_at || '', isDraft: Boolean(item.is_draft), reflection: item.reflection || '',
         advice: item.advice || '', plannedTitle: item.planned_title || '',
         plannedStartAt: item.planned_start_at || '', plannedEndAt: item.planned_end_at || '',
         createdAt: item.created_at, updatedAt: item.updated_at, mediaIds: mediaByRecord.get(item.id) || [],
@@ -321,7 +321,7 @@ function stateToRows(state, userId) {
     records: state.records.map((item) => ({
       id: item.id, user_id: userId, hobby_id: val(item.hobbyId), schedule_rule_id: val(item.scheduleRuleId),
       activity_category: val(item.activityCategory),
-      title: item.title, started_at: item.startedAt, ended_at: item.endedAt, reflection: item.reflection || '',
+      title: item.title, started_at: item.startedAt, ended_at: val(item.endedAt), is_draft: Boolean(item.isDraft), reflection: item.reflection || '',
       advice: item.advice || '', planned_title: item.plannedTitle || '',
       planned_start_at: val(item.plannedStartAt), planned_end_at: val(item.plannedEndAt),
       created_at: item.createdAt || new Date().toISOString(), updated_at: item.updatedAt || item.createdAt || new Date().toISOString(),

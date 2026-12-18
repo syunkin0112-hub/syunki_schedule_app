@@ -25,6 +25,23 @@ let galleryFilter = 'all';
 let toastTimer;
 let installPrompt = null;
 const imageUrls = new Map();
+const SYNC_STATUS_KEY = 'yohaku.sync-status.';
+let syncStatus = { phase: 'idle', lastSuccess: '', error: '' };
+function loadSyncStatus(userId) {
+  try { return JSON.parse(localStorage.getItem(SYNC_STATUS_KEY + userId) || '{}'); } catch { return {}; }
+}
+function saveSyncStatus(userId, patch) {
+  syncStatus = { phase: 'idle', lastSuccess: '', error: '', ...loadSyncStatus(userId), ...patch };
+  try { localStorage.setItem(SYNC_STATUS_KEY + userId, JSON.stringify({ lastSuccess: syncStatus.lastSuccess, error: syncStatus.error, phase: syncStatus.phase })); } catch {}
+}
+function syncStatusMarkup(userId) {
+  const saved = loadSyncStatus(userId);
+  const current = saved;
+  const last = saved.lastSuccess ? new Date(saved.lastSuccess).toLocaleString('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }) : 'まだ記録されていません';
+  const labels = { syncing: '同期中', pending: '同期待ち', error: '同期に失敗', success: '同期済み' };
+  const status = !navigator.onLine ? 'オフライン' : current.phase === 'syncing' && !cloudSyncing ? '再同期待ち' : labels[current.phase] || '同期状況を確認してください';
+  return `<div class="setting-row"><div><div class="setting-label">最終同期</div><div class="setting-desc">${safeText(last)}</div><div class="setting-desc">状態 · ${safeText(status)}</div>${current.error ? `<div class="setting-desc" role="status">同期できませんでした。接続を確認して再試行してください。<br>${safeText(current.error)}</div>` : ''}</div></div>`;
+}
 const appRoot = document.querySelector('#app');
 const modalRoot = document.querySelector('#modal-root');
 const LOCAL_OWNER_KEY = 'yohaku.local.cloud-owner';
@@ -244,7 +261,7 @@ function dashboard() {
 function recentRecordMarkup(record) {
   const date = new Date(record.startedAt);
   const image = (record.mediaIds || []).find((mediaId) => getMedia(mediaId));
-  return `<div class="recent-row" data-record-detail="${escapeAttr(record.id)}"><div class="recent-art">${image ? `<img data-media-image="${escapeAttr(image)}" alt="活動の写真" />` : NAV_ICONS.history}</div><div><div class="recent-title">${safeText(record.title)}</div><div class="recent-meta">${safeText(formatDate(date, { month: 'short', day: 'numeric' }))} · ${safeText(activityCategoryNameForRecord(record))}</div></div><div class="recent-duration">${formatDuration(durationMinutes(record))}</div></div>`;
+  return `<div class="recent-row" data-record-detail="${escapeAttr(record.id)}"><div class="recent-art">${image ? `<img data-media-image="${escapeAttr(image)}" alt="活動の写真" />` : NAV_ICONS.history}</div><div><div class="recent-title">${safeText(record.title)}</div><div class="recent-meta">${safeText(formatDate(date, { month: 'short', day: 'numeric' }))} · ${safeText(activityCategoryNameForRecord(record))}</div></div><div class="recent-duration">${record.isDraft ? '一時保存' : formatDuration(durationMinutes(record))}</div></div>`;
 }
 
 function schedulePage() {
@@ -263,12 +280,12 @@ function schedulePage() {
 }
 
 function historyPage() {
-  const records = sortRecords().filter((record) => historyActivityFilter === 'all' || categoryKeyForRecord(record) === historyActivityFilter);
+  const records = sortRecords().filter((record) => historyActivityFilter === 'draft' ? record.isDraft : historyActivityFilter === 'all' || categoryKeyForRecord(record) === historyActivityFilter);
   const categoryNameKeys = new Set(Object.entries(CATEGORY_LABELS).flatMap(([key, label]) => [key.toLocaleLowerCase(), label.toLocaleLowerCase()]));
   const legacyHobbies = state.hobbies.filter((hobby) => !categoryNameKeys.has(hobby.name.trim().toLocaleLowerCase()));
   return `<div class="section-heading"><div><div class="eyebrow">YOUR ACTIVITY JOURNAL</div><h1>活動記録</h1><p class="welcome-copy">過ごした時間を、いつでも振り返ろう。</p></div><button class="button primary" data-action="new-record">＋ 活動を記録</button></div>
-    <div class="table-toolbar"><div class="filters"><select class="filter-select" id="history-activity-filter"><option value="all">すべての活動分類</option>${Object.entries(CATEGORY_LABELS).map(([key, label]) => `<option value="${key}" ${historyActivityFilter === key ? 'selected' : ''}>${label}</option>`).join('')}${legacyHobbies.map((hobby) => `<option value="legacy:${escapeAttr(hobby.id)}" ${historyActivityFilter === `legacy:${hobby.id}` ? 'selected' : ''}>${safeText(hobby.name)}（過去の分類）</option>`).join('')}</select><span class="tag">${records.length} 件</span></div></div>
-    ${records.length ? `<div class="records-list">${records.map((record) => { const date = new Date(record.startedAt); const categoryKey = categoryKeyForRecord(record); return `<article class="record-card" data-record-detail="${escapeAttr(record.id)}"><div class="record-date"><strong>${date.getDate()}</strong>${safeText(formatDate(date, { month: 'short' }))} · ${WEEKDAYS[date.getDay()]}</div><div class="record-stripe" style="background:${escapeAttr(categoryColorForKey(categoryKey))}"></div><div><div class="record-name">${safeText(record.title)}</div><div class="record-snippet">${safeText(record.reflection || '感想・メモはまだありません')}</div><div class="record-tags"><span class="tag">${safeText(categoryNameForKey(categoryKey))}</span>${record.mediaIds?.length ? `<span class="tag">${NAV_ICONS.gallery} 写真 ${record.mediaIds.length}</span>` : ''}${record.advice ? `<span class="tag">${NAV_ICONS.reports} 助言あり</span>` : ''}</div></div><div class="record-right">${formatDuration(durationMinutes(record))}<br><span style="color:#787482;font-size:9px">${date.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} – ${new Date(record.endedAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}</span></div></article>`; }).join('')}</div>` : emptyState(NAV_ICONS.history, '活動記録はまだありません', '最初の活動を記録して、あなただけのログを始めましょう。', '<button class="button small" data-action="new-record">記録をつける</button>')}`;
+    <div class="table-toolbar"><div class="filters"><select class="filter-select" id="history-activity-filter"><option value="all">すべての活動分類</option><option value="draft" ${historyActivityFilter === 'draft' ? 'selected' : ''}>一時保存のみ</option>${Object.entries(CATEGORY_LABELS).map(([key, label]) => `<option value="${key}" ${historyActivityFilter === key ? 'selected' : ''}>${label}</option>`).join('')}${legacyHobbies.map((hobby) => `<option value="legacy:${escapeAttr(hobby.id)}" ${historyActivityFilter === `legacy:${hobby.id}` ? 'selected' : ''}>${safeText(hobby.name)}（過去の分類）</option>`).join('')}</select><span class="tag">${records.length} 件</span></div></div>
+    ${records.length ? `<div class="records-list">${records.map((record) => { const date = new Date(record.startedAt); const categoryKey = categoryKeyForRecord(record); return `<article class="record-card" data-record-detail="${escapeAttr(record.id)}"><div class="record-date"><strong>${date.getDate()}</strong>${safeText(formatDate(date, { month: 'short' }))} · ${WEEKDAYS[date.getDay()]}</div><div class="record-stripe" style="background:${escapeAttr(categoryColorForKey(categoryKey))}"></div><div><div class="record-name">${safeText(record.title)} ${record.isDraft ? '<span class="tag">一時保存</span>' : ''}</div><div class="record-snippet">${safeText(record.reflection || '感想・メモはまだありません')}</div><div class="record-tags"><span class="tag">${safeText(categoryNameForKey(categoryKey))}</span>${record.mediaIds?.length ? `<span class="tag">${NAV_ICONS.gallery} 写真 ${record.mediaIds.length}</span>` : ''}${record.advice ? `<span class="tag">${NAV_ICONS.reports} 助言あり</span>` : ''}</div></div><div class="record-right">${record.isDraft ? '作業中' : formatDuration(durationMinutes(record))}<br><span style="color:#787482;font-size:11px">${date.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} – ${record.endedAt ? new Date(record.endedAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'}) : '終了未定'}</span></div></article>`; }).join('')}</div>` : emptyState(NAV_ICONS.history, '活動記録はまだありません', '最初の活動を記録して、あなただけのログを始めましょう。', '<button class="button small" data-action="new-record">記録をつける</button>')}`;
 }
 
 function galleryPage() {
@@ -317,7 +334,7 @@ function rangeDays(start, end) {
 
 function cloudPanelMarkup() {
   const user = cloudGateway?.session?.user;
-  if (user?.id) return `<section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">クラウド同期</h2><p class="panel-subtitle">PCとiPhoneで同じ記録を使えます。</p></div><span class="tag" style="color:var(--green)">接続中</span></div><div class="notice">${safeText(user.email || 'Supabaseアカウント')} でログイン中です。写真も非公開ストレージへ同期します。</div><div class="setting-row"><div><div class="setting-label">今すぐ同期</div><div class="setting-desc">別の端末の更新を取り込みます。</div></div><button class="button small" data-action="cloud-sync">同期する</button></div><div class="setting-row"><div><div class="setting-label">ログアウト</div><div class="setting-desc">端末内のキャッシュは残ります。</div></div><button class="button small" data-action="cloud-signout">ログアウト</button></div></section>`;
+  if (user?.id) return `<section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">クラウド同期</h2><p class="panel-subtitle">PCとiPhoneで同じ記録を使えます。</p></div><span class="tag" style="color:var(--green)">接続中</span></div><div class="notice">${safeText(user.email || 'Supabaseアカウント')} でログイン中です。写真も非公開ストレージへ同期します。</div>${syncStatusMarkup(user.id)}<div class="setting-row"><div><div class="setting-label">今すぐ同期</div><div class="setting-desc">別の端末の更新を取り込みます。</div></div><button class="button small" data-action="cloud-sync">同期する</button></div><div class="setting-row"><div><div class="setting-label">ログアウト</div><div class="setting-desc">端末内のキャッシュは残ります。</div></div><button class="button small" data-action="cloud-signout">ログアウト</button></div></section>`;
   return `<section class="panel settings-section"><div class="panel-head"><div><h2 class="panel-title">クラウド同期</h2><p class="panel-subtitle">Supabaseに接続してPCとiPhoneの記録を同期。</p></div><span class="tag">未接続</span></div><form id="cloud-form"><div class="form-grid"><div class="field full"><label for="cloud-url">Supabase Project URL</label><input id="cloud-url" name="url" type="url" required placeholder="https://your-project.supabase.co" value="${escapeAttr(cloudConfig?.url || '')}"></div><div class="field full"><label for="cloud-key">公開用 publishable / anon key</label><input id="cloud-key" name="anonKey" type="password" required autocomplete="off" placeholder="sb_publishable_…" value="${escapeAttr(cloudConfig?.anonKey || '')}"><div class="field-hint">Dashboard → Project Settings → API Keys の公開用キーを使います。secret / service_role keyは入力しないでください。</div></div><div class="field"><label for="cloud-email">メールアドレス</label><input id="cloud-email" name="email" type="email" required autocomplete="username"></div><div class="field"><label for="cloud-password">パスワード</label><input id="cloud-password" name="password" type="password" required minlength="8" autocomplete="current-password"></div><div class="field full"><div class="field-hint">最初にSupabaseへ接続するときは「アカウント作成」。メール確認が有効なら、確認後にログインします。同じアカウントで各端末にログインしてください。</div></div><div class="field"><button class="button primary" type="button" data-action="cloud-signin">ログインして同期</button></div><div class="field"><button class="button" type="button" data-action="cloud-signup">アカウント作成</button></div></div></form></section>`;
 }
 
@@ -492,21 +509,21 @@ function showDeletePlan(planId, dateKey) {
 function showRecordForm(existing = null) {
   const record = existing ? { ...existing } : createEmptyRecord();
   const now = new Date();
-  const startDefault = new Date(now.getTime() - 60 * 60000);
+  const startDefault = now;
   const start = record.startedAt ? localDateTimeValue(new Date(record.startedAt)) : localDateTimeValue(startDefault);
-  const end = record.endedAt ? localDateTimeValue(new Date(record.endedAt)) : localDateTimeValue(now);
+  const end = record.endedAt ? localDateTimeValue(new Date(record.endedAt)) : '';
   const body = `<form id="record-form"><input type="hidden" name="id" value="${escapeAttr(record.id)}"><input type="hidden" name="existingMedia" value="${escapeAttr((record.mediaIds || []).join(','))}">
     <div class="form-grid"><div class="field full"><label for="record-title">活動内容</label><input id="record-title" name="title" required maxlength="100" placeholder="例: Blenderで小物を作った" value="${escapeAttr(record.title || '')}"></div>
     <div class="field"><label for="record-category">活動分類</label><select id="record-category" name="activityCategory">${activityCategoryOptions(activityCategoryForRecord(record))}</select></div>
     <div class="field"><label for="record-start-date">開始日</label><input id="record-start-date" name="startedDate" type="date" required value="${escapeAttr(start.slice(0, 10))}"></div>${timePickerField('開始時刻', 'startedTime', start.slice(11, 16))}
-    <div class="field"><label for="record-end-date">終了日</label><input id="record-end-date" name="endedDate" type="date" required value="${escapeAttr(end.slice(0, 10))}"></div>${timePickerField('終了時刻', 'endedTime', end.slice(11, 16))}
-    <div class="field full"><label for="record-reflection">感想・メモ</label><textarea id="record-reflection" name="reflection" maxlength="4000" placeholder="うまくいったこと、気づいたこと、次にやりたいこと…">${safeText(record.reflection || '')}</textarea></div>
+    <div class="field"><label for="record-end-date">終了日</label><input id="record-end-date" name="endedDate" type="date" value="${escapeAttr(end.slice(0, 10) || start.slice(0, 10))}"></div>${timePickerField('終了時刻', 'endedTime', end.slice(11, 16))}
+    ${existing ? '<div class="field full"><label for="record-additional">追加の作業内容（任意）</label><textarea id="record-additional" name="additionalWork" maxlength="4000" placeholder="あとから行った作業を追記できます"></textarea><div class="field-hint">保存すると感想・メモの末尾に追加します。</div></div>' : ''}<div class="field full"><label for="record-reflection">感想・メモ</label><textarea id="record-reflection" name="reflection" maxlength="4000" placeholder="うまくいったこと、気づいたこと、次にやりたいこと…">${safeText(record.reflection || '')}</textarea></div>
     <div class="field"><label for="media-category">写真の分類</label><select name="category" id="media-category">${photoCategoryOptions(record)}</select><div class="field-hint">選んだ分類は、この記録に保存済みの写真と今回追加する写真に反映されます。</div></div>
     <div class="field full"><label class="check-line"><input type="checkbox" name="syncCategories" checked>活動分類と写真の分類を連動させる</label><div class="field-hint">チェック中は、どちらかを選ぶともう一方も同じ分類になります。別々にしたいときはチェックを外してください。</div></div>
     <div class="field"><label for="record-files">写真・制作物</label><input id="record-files" name="files" type="file" accept="image/*" multiple><div class="field-hint">画像ファイルを追加できます。最大8枚。</div></div>
     ${existing && record.mediaIds?.length ? `<div class="field full"><label>保存済みの写真</label><div class="photo-strip">${record.mediaIds.map((mediaId)=>`<img data-media-image="${escapeAttr(mediaId)}" alt="活動の写真">`).join('')}</div></div>` : ''}
     <div class="field full"><div class="notice">記録を保存すると、ChatGPTに共有する相談文を作成できます。既存のChatGPT会話を読み取ることはありません。</div></div></div></form>`;
-  const actions = `<span></span><div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-record">${existing ? '変更を保存' : '記録を保存'}</button></div>`;
+  const actions = `<span></span><div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button" data-action="save-record-draft">一時保存</button><button class="button primary" data-action="save-record">${existing?.isDraft ? '記録を完成' : existing ? '変更を保存' : '記録を保存'}</button></div>`;
   showModal(existing ? '活動記録を編集' : '活動を記録', body, { actions, wide: true });
   if (existing) hydrateImages(modalRoot);
 }
@@ -519,9 +536,9 @@ function showHobbyForm(hobby = null) {
 function showRecordDetail(recordId) {
   const record = state.records.find((item) => item.id === recordId);
   if (!record) return;
-  const start = new Date(record.startedAt); const end = new Date(record.endedAt);
+  const start = new Date(record.startedAt); const end = record.endedAt ? new Date(record.endedAt) : null;
   const photos = (record.mediaIds || []).filter((mediaId) => getMedia(mediaId));
-  const body = `<div class="detail-hero"><div><div class="eyebrow">${safeText(formatDate(start, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))}</div><h2>${safeText(record.title)}</h2><div class="detail-meta">${safeText(activityCategoryNameForRecord(record))}　·　${start.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} – ${end.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})}　·　${formatDuration(durationMinutes(record))}</div></div><span class="tag">${record.plannedTitle ? `予定: ${safeText(record.plannedTitle)}` : '自由記録'}</span></div>
+  const body = `<div class="detail-hero"><div><div class="eyebrow">${safeText(formatDate(start, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))}</div><h2>${safeText(record.title)}</h2><div class="detail-meta">${safeText(activityCategoryNameForRecord(record))}　·　${start.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'})} – ${end ? end.toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'}) : '終了未定'}　·　${record.isDraft ? '一時保存' : formatDuration(durationMinutes(record))}</div></div><span class="tag">${record.plannedTitle ? `予定: ${safeText(record.plannedTitle)}` : '自由記録'}</span></div>
     ${record.reflection ? `<div class="detail-section"><div class="detail-label">REFLECTION</div><div class="detail-text">${safeText(record.reflection)}</div></div>` : ''}
     ${photos.length ? `<div class="detail-section"><div class="detail-label">PHOTOS</div><div class="photo-strip">${photos.map((mediaId)=>`<img data-media-image="${escapeAttr(mediaId)}" data-open-media="${escapeAttr(mediaId)}" alt="活動の写真" style="cursor:zoom-in">`).join('')}</div></div>` : ''}
     <div class="detail-section"><div class="detail-label">CHATGPT ADVICE</div><div class="field" style="margin-top:8px"><textarea id="record-advice" placeholder="ChatGPTからもらったアドバイスを貼り付けて保存">${safeText(record.advice || '')}</textarea></div><div class="field-hint">助言を保存して、あとから活動記録と一緒に振り返れます。</div></div>`;
@@ -549,8 +566,11 @@ async function showMediaDetail(mediaId) {
 function commit() {
   stateRevision += 1;
   repo.save(state);
+  if (cloudGateway?.session?.user?.id) {
+    saveSyncStatus(cloudGateway.session.user.id, { phase: 'pending', error: '' });
+    queueCloudSync();
+  }
   render();
-  if (cloudGateway?.session?.user?.id) queueCloudSync();
 }
 
 function queueCloudSync() {
@@ -563,6 +583,8 @@ async function syncCloud({ manual = false } = {}) {
   if (!userId) { if (manual) showToast('先にSupabaseへログインしてください。'); return; }
   if (cloudSyncing) { cloudSyncQueued = true; return; }
   cloudSyncing = true;
+  saveSyncStatus(userId, { phase: 'syncing', error: '' });
+  if (view === 'settings') render();
   try {
     do {
       cloudSyncQueued = false;
@@ -581,8 +603,12 @@ async function syncCloud({ manual = false } = {}) {
         cloudSyncQueued = true;
       }
     } while (cloudSyncQueued);
+    saveSyncStatus(userId, { phase: 'success', lastSuccess: new Date().toISOString(), error: '' });
+    if (view === 'settings') render();
     if (manual) showToast('PCとiPhoneの記録を同期しました。');
   } catch (error) {
+    saveSyncStatus(userId, { phase: 'error', error: error.message || '通信エラー' });
+    if (view === 'settings') render();
     if (manual || navigator.onLine) showToast(`同期できませんでした。端末内の記録は保存済みです。${error.message ? ` ${error.message}` : ''}`);
   } finally {
     cloudSyncing = false;
@@ -751,14 +777,15 @@ function deletePlanSeries(planId) {
   commit(); closeModal(); showToast('毎週の予定を削除しました。');
 }
 
-async function saveRecord() {
+async function saveRecord(asDraft = false) {
   const form = document.querySelector('#record-form');
   if (!form.reportValidity()) return;
   const data = new FormData(form);
   const startValue = String(data.get('startedDate')) + 'T' + String(data.get('startedTime'));
-  const endValue = String(data.get('endedDate')) + 'T' + String(data.get('endedTime'));
-  const startedAt = new Date(startValue); const endedAt = new Date(endValue);
-  if (!(endedAt > startedAt)) { showToast('終了時刻は開始時刻より後にしてください。'); return; }
+  const endValue = data.get('endedDate') && data.get('endedTime') ? String(data.get('endedDate')) + 'T' + String(data.get('endedTime')) : '';
+  const startedAt = new Date(startValue); const endedAt = endValue ? new Date(endValue) : null;
+  if (!Number.isFinite(startedAt.getTime())) { showToast('開始日時を入力してください。'); return; }
+  if ((!asDraft && !endedAt) || (endedAt && !(endedAt > startedAt))) { showToast('終了時刻は開始時刻より後にしてください。'); return; }
   const title = String(data.get('title') || '').trim();
   if (!title) { showToast('活動内容を入力してください。'); return; }
   const recordId = data.get('id');
@@ -766,13 +793,14 @@ async function saveRecord() {
   const activityCategory = data.get('activityCategory') || '';
   const photoCategory = data.get('category') || '';
   const values = {
-    title, activityCategory, hobbyId: current?.hobbyId || '', startedAt: startedAt.toISOString(), endedAt: endedAt.toISOString(),
-    reflection: String(data.get('reflection') || '').trim(), scheduleRuleId: current?.scheduleRuleId || null,
+    title, activityCategory, hobbyId: current?.hobbyId || '', startedAt: startedAt.toISOString(), endedAt: endedAt?.toISOString() || '', isDraft: asDraft,
+    reflection: [String(data.get('reflection') || '').trim(), String(data.get('additionalWork') || '').trim() ? '追加の作業内容\n' + String(data.get('additionalWork')).trim() : ''].filter(Boolean).join('\n\n'), scheduleRuleId: current?.scheduleRuleId || null,
     plannedTitle: current?.plannedTitle || '',
     plannedStartAt: current?.plannedStartAt || '',
     plannedEndAt: current?.plannedEndAt || '',
     updatedAt: new Date().toISOString(),
   };
+  if (values.reflection.length > 4000) { showToast('感想・メモと追加作業は合計4000文字以内にしてください。'); return; }
   const files = [...(data.getAll('files') || [])].filter((file) => file instanceof File && file.size > 0);
   if (files.length && !photoCategory) { showToast('追加する写真の分類を選択してください。'); return; }
   if ((current?.mediaIds?.length || 0) + files.length > 8) { showToast('写真は1つの記録につき8枚までです。'); return; }
@@ -795,7 +823,7 @@ async function saveRecord() {
   const record = { ...(current || createEmptyRecord()), ...values, id: recordId, mediaIds };
   if (current) state.records = state.records.map((item) => item.id === recordId ? record : item);
   else state.records.unshift(record);
-  commit(); closeModal(); showToast(current ? '記録を更新しました。' : '活動を記録しました。');
+  commit(); closeModal(); showToast(asDraft ? '活動記録を一時保存しました。' : current ? '記録を更新しました。' : '活動を記録しました。');
 }
 
 function saveHobby() {
@@ -947,6 +975,7 @@ document.addEventListener('click', async (event) => {
   }
   if (target.dataset.deletePlanOne) { deletePlanOne(target.dataset.deletePlanOne, target.dataset.planDate); return; }
   if (target.dataset.deletePlanSeries) { deletePlanSeries(target.dataset.deletePlanSeries); return; }
+  if (target.dataset.action === 'save-record-draft') { await saveRecord(true); return; }
   if (target.dataset.action === 'save-record') { await saveRecord(); return; }
   if (target.dataset.action === 'save-hobby') { saveHobby(); return; }
   if (target.dataset.action === 'edit-record') { const record = state.records.find((item) => item.id === target.dataset.recordId); if (record) showRecordForm(record); return; }

@@ -67,7 +67,8 @@ create table if not exists public.activity_records (
   schedule_rule_id uuid references public.schedule_rules(id) on delete set null,
   title text not null check (char_length(title) between 1 and 100),
   started_at timestamptz not null,
-  ended_at timestamptz not null,
+  ended_at timestamptz,
+  is_draft boolean not null default false,
   reflection text not null default '' check (char_length(reflection) <= 4000),
   advice text not null default '' check (char_length(advice) <= 8000),
   planned_title text not null default '',
@@ -75,6 +76,7 @@ create table if not exists public.activity_records (
   planned_end_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  check (is_draft or ended_at is not null),
   check (ended_at > started_at),
   unique (id, user_id)
 );

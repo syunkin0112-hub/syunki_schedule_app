@@ -96,7 +96,7 @@ export function plansForDate(date, rules, exceptions) {
 export function recordsForRange(records, from, toExclusive) {
   return (records || []).filter((record) => {
     const date = record.startedAt ? localDateKey(new Date(record.startedAt)) : '';
-    return date >= from && date < toExclusive;
+    return !record.isDraft && date >= from && date < toExclusive;
   });
 }
 
