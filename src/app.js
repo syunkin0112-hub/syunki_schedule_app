@@ -252,7 +252,7 @@ function schedulePage() {
   const start = days[0];
   const end = new Date(days[6]);
   const label = `${start.getFullYear()}年 ${start.getMonth() + 1}月 ${start.getDate()}日 – ${end.getMonth() + 1}月 ${end.getDate()}日`;
-  return `<div class="section-heading"><div><div class="eyebrow">PLAN YOUR EVENINGS</div><h1>週間スケジュール</h1><p class="welcome-copy">繰り返しの予定も、その日だけの予定も。</p></div><div class="section-actions"><div class="week-nav"><button class="icon-btn" data-action="week-prev" aria-label="前の週">‹</button><span class="week-label">${safeText(label)}</span><button class="icon-btn" data-action="week-next" aria-label="次の週">›</button><button class="button small" data-action="week-today">今週</button></div><button class="button primary" data-action="new-plan" data-date="${localDateKey(days[0])}">＋ 予定を追加</button></div></div>
+  return `<div class="section-heading"><div><div class="eyebrow">PLAN YOUR EVENINGS</div><h1>週間予定</h1><p class="welcome-copy">繰り返しの予定も、その日だけの予定も。</p></div><div class="section-actions"><div class="week-nav"><button class="icon-btn" data-action="week-prev" aria-label="前の週">‹</button><span class="week-label">${safeText(label)}</span><button class="icon-btn" data-action="week-next" aria-label="次の週">›</button><button class="button small" data-action="week-today">今週</button></div><button class="button primary" data-action="new-plan" data-date="${localDateKey(days[0])}">＋ 予定を追加</button></div></div>
     <div class="week-grid">${days.map((date) => {
       const key = localDateKey(date);
       const plans = plansForDate(date, state.scheduleRules, state.scheduleExceptions);

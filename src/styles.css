@@ -323,3 +323,32 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
   .field input, .field select, .field textarea { font-size: 16px; }
   .install-tip { display: block; }
 }
+
+
+/* Readable labels and supporting text */
+.panel-title { font-size: 16px; }
+.panel-subtitle, .field-hint, .setting-desc, .detail-meta, .notice { font-size: 12px; }
+.stat-label, .stat-foot, .hobby-name, .hobby-count, .recent-meta, .recent-duration,
+.schedule-meta, .schedule-time small, .day-name, .day-event-time, .day-event-hobby,
+.record-snippet, .record-right, .tag, .gallery-meta, .report-hours, .report-bar-label,
+.compare-row, .field label, .check-line, .time-wheel-label, .empty-state small { font-size: 12px; }
+.recent-title, .schedule-name, .gallery-title, .record-name { font-size: 14px; }
+.bar-hours, .bar-day, .report-hours small, .compare-row span:nth-child(2),
+.compare-row span:nth-child(3) { font-size: 11px; }
+.day-event-title, .free-label, .add-day { font-size: 12px; }
+.field input, .field select, .field textarea, .time-toggle { font-size: 14px; }
+.report-metric span { font-size: 12px; }
+.report-bar-row { grid-template-columns: 90px minmax(0,1fr) 78px; }
+
+@media (max-width: 600px) {
+  .panel-title { font-size: 15px; }
+  .mobile-nav .nav-item { font-size: 10px; }
+  .stat-label, .stat-foot, .report-metric span { font-size: 11px; }
+  .week-bars { gap: 4px; }
+  .bar-track { padding: 0 3px; }
+  .report-bar-row { grid-template-columns: 72px minmax(0,1fr) 67px; }
+  .field input, .field select, .field textarea { font-size: 16px; }
+}
+@media (max-width: 380px) {
+  .bar-hours, .bar-day { font-size: 10px; }
+}
