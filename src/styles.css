@@ -71,6 +71,8 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
 .stats-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 13px; margin-bottom: 18px; }
 .stat-card { position: relative; min-height: 116px; overflow: hidden; padding: 18px 19px; border: 1px solid var(--line); border-radius: 17px; background: linear-gradient(145deg,#15131d,#111018 72%); }
 .stat-card::after { position: absolute; content: ''; width: 100px; height: 100px; right: -40px; bottom: -56px; border-radius: 50%; background: var(--purple-soft); filter: blur(4px); }
+.stat-label svg, .record-tags svg, .free-label svg, .time-toggle svg { width: 14px; height: 14px; vertical-align: middle; }
+.recent-art svg { width: 21px; height: 21px; }
 .stat-label { color: var(--muted); font-size: 11px; }
 .stat-value { margin-top: 13px; font-size: 25px; font-weight: 700; letter-spacing: -.04em; }
 .stat-value small { margin-left: 5px; color: #9f9aaa; font-size: 11px; font-weight: 500; letter-spacing: 0; }
