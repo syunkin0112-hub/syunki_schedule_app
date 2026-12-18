@@ -37,6 +37,7 @@ a { color: inherit; }
 .nav-item:hover { background: rgba(255,255,255,.04); color: var(--text); }
 .nav-item.active { color: #e8ddff; background: var(--purple-soft); box-shadow: inset 2px 0 0 var(--purple); }
 .nav-icon { width: 18px; height: 18px; display: inline-grid; place-items: center; color: currentColor; font-size: 16px; }
+.nav-icon svg { display: block; width: 20px; height: 20px; }
 .sidebar-bottom { margin-top: auto; }
 .side-note { padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(150deg,rgba(165,138,255,.11),rgba(165,138,255,.02)); }
 .side-note-kicker { color: var(--purple); font-family: 'DM Mono',monospace; font-size: 10px; letter-spacing: .1em; }

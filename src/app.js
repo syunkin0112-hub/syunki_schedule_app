@@ -56,6 +56,14 @@ const NAV = [
   ['home', 'ホーム', '⌂'], ['schedule', '週間予定', '▦'], ['history', '活動記録', '◷'],
   ['gallery', 'ギャラリー', '▧'], ['reports', 'レポート', '◩'], ['settings', '設定', '⚙'],
 ];
+function navLineIcon(paths) {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+}
+const NAV_ICONS = {
+  schedule: navLineIcon('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 9h18m-13 3h3l-2 2h1a1.6 1.6 0 0 1 0 3.2H8m6-4 1.5-1.2v5.2"/>'),
+  gallery: navLineIcon('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 3.5 3.5 3-3 4.5 4.5"/>'),
+  reports: navLineIcon('<path d="M12 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3M8 3v18m3-13h4m-4 4h2m0 7 1-4 6-6 3 3-6 6-4 1Zm6-8 3 3"/>'),
+};
 
 const CATEGORY_LABELS = { blender: 'Blender', icono: 'icono', game: 'ゲーム', chatgpt: 'ChatGPT', book: '本', photo: '写真', other: 'その他' };
 const CATEGORY_ICONS = { blender: '◈', icono: '✳', game: '⌘', chatgpt: '✧', book: '▤', photo: '◌', other: '✦' };
@@ -145,7 +153,7 @@ function weekRange(offset = 0) {
 function navMarkup(mobile = false) {
   return `<nav class="${mobile ? 'mobile-nav' : 'nav-list'}" aria-label="メインナビゲーション">${NAV.map(([key, label, icon]) => `
     <button class="nav-item ${view === key ? 'active' : ''}" data-view="${key}" aria-label="${label}" ${view === key ? 'aria-current="page"' : ''}>
-      <span class="nav-icon" aria-hidden="true">${icon}</span><span class="nav-text">${label}</span>
+      <span class="nav-icon" aria-hidden="true">${NAV_ICONS[key] || icon}</span><span class="nav-text">${label}</span>
     </button>`).join('')}</nav>`;
 }
 
