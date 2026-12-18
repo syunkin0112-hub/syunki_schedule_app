@@ -352,3 +352,24 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
 @media (max-width: 380px) {
   .bar-hours, .bar-day { font-size: 10px; }
 }
+
+.app-update-banner {
+  position: fixed;
+  z-index: 100;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #191824;
+  color: #f4f1fa;
+  box-shadow: 0 6px 24px #0006;
+  font-size: 13px;
+}
+@media (max-width: 760px) {
+  .app-update-banner { bottom: calc(76px + env(safe-area-inset-bottom)); }
+}

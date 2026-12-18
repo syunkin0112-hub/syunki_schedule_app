@@ -1102,7 +1102,53 @@ window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault
 window.addEventListener('appinstalled', () => { installPrompt = null; showToast('ホーム画面に追加しました。'); });
 window.addEventListener('online', () => { if (cloudGateway?.session?.user?.id) queueCloudSync(); });
 
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  let hadController = Boolean(navigator.serviceWorker.controller);
+  let updateAvailable = false;
+  let settingsEdited = false;
+  let lastUpdateCheck = 0;
+  let registration;
+  document.addEventListener('input', (event) => {
+    if (event.target.closest?.('#cloud-form')) settingsEdited = true;
+  });
+  function offerAppUpdate() {
+    updateAvailable = true;
+    const banner = document.querySelector('#app-update-banner') || document.createElement('div');
+    banner.id = 'app-update-banner';
+    banner.className = 'app-update-banner';
+    banner.setAttribute('role', 'status');
+    banner.innerHTML = '<span>余白の新しい版を準備しました。</span><button type="button" class="button primary small">更新する</button>';
+    if (!banner.isConnected) document.body.append(banner);
+    banner.querySelector('button').onclick = () => {
+      if (modalRoot.children.length || cloudSyncing) {
+        showToast('編集中の内容を保存し、同期が終わってから更新してください。');
+        return;
+      }
+      if (settingsEdited && !confirm('入力中の設定を破棄して更新しますか？')) return;
+      location.reload();
+    };
+  }
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController) { hadController = true; return; }
+    if (!modalRoot.children.length && !settingsEdited && !cloudSyncing && document.visibilityState === 'visible') {
+      location.reload();
+    } else offerAppUpdate();
+  });
+  function checkAppUpdate() {
+    if (!registration || !navigator.onLine || Date.now() - lastUpdateCheck < 60000) return;
+    lastUpdateCheck = Date.now();
+    registration.update().catch(() => {});
+    if (updateAvailable && !modalRoot.children.length) offerAppUpdate();
+  }
+  navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((result) => {
+    registration = result;
+    checkAppUpdate();
+  }).catch(() => {});
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkAppUpdate();
+  });
+  window.addEventListener('online', checkAppUpdate);
+}
 render();
 if (cloudGateway?.session?.user?.id && readCloudSnapshot(cloudGateway.session.user.id) && navigator.onLine) {
   setTimeout(() => syncCloud({ manual: false }), 1000);
