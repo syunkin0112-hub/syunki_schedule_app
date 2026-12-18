@@ -172,6 +172,9 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
 .report-bar-label { overflow: hidden; color: #c3becb; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
 .report-track { height: 8px; overflow: hidden; border-radius: 8px; background: #26232e; }
 .report-fill { height: 100%; border-radius: inherit; background: linear-gradient(90deg,#7654d8,#b29aff); }
+.report-metric strong.duration-metric { font-size: clamp(14px, 2vw, 24px); overflow-wrap: anywhere; }
+.report-hours { display: grid; gap: 2px; white-space: nowrap; }
+.report-hours small { color: var(--muted); font-size: 9px; }
 .report-hours { color: #aaa5b2; text-align: right; font-family: 'DM Mono',monospace; font-size: 9px; }
 .compare-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 9px; padding: 10px 0; border-top: 1px solid rgba(255,255,255,.06); color: #c2bdc9; font-size: 10px; }
 .compare-row:first-of-type { border-top: 0; }

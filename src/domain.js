@@ -66,6 +66,13 @@ export function formatDuration(minutes) {
   return hours ? `${hours}時間${remainder ? ` ${remainder}分` : ''}` : `${remainder}分`;
 }
 
+export function formatShortDuration(minutes) {
+  const total = Math.max(0, Math.round(Number(minutes) || 0));
+  const hours = Math.floor(total / 60);
+  const remainder = total % 60;
+  return hours ? `${hours}h${remainder ? `${remainder}m` : ''}` : `${remainder}m`;
+}
+
 export function timeLabel(time) {
   if (!time) return '時間未定';
   return String(time).slice(0, 5);
