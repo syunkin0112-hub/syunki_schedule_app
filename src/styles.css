@@ -93,6 +93,7 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
 .schedule-meta { margin-top: 5px; color: #8e8999; font-size: 10px; }
 .schedule-item .icon-btn { width: 29px; height: 29px; border: 0; background: transparent; color: #8b8796; }
 .empty-state { display: grid; justify-items: center; padding: 32px 20px; border: 1px dashed rgba(255,255,255,.11); border-radius: 14px; text-align: center; }
+.empty-glyph svg { display: block; width: 25px; height: 25px; }
 .empty-glyph { display: grid; width: 44px; height: 44px; place-items: center; border-radius: 15px; background: var(--purple-soft); color: var(--purple); font-size: 19px; }
 .empty-state p { margin: 12px 0 5px; font-size: 12px; font-weight: 600; }
 .empty-state small { max-width: 240px; color: var(--muted); font-size: 10px; line-height: 1.7; }
