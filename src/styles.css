@@ -373,3 +373,22 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
 @media (max-width: 760px) {
   .app-update-banner { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
+
+.standalone-pull-refresh { overscroll-behavior-y: contain; }
+.pull-refresh-indicator {
+  position: fixed;
+  z-index: 110;
+  top: calc(env(safe-area-inset-top, 0px) + 4px);
+  left: 50%;
+  translate: -50% 0;
+  padding: 9px 16px;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 4px 16px #0005;
+  font-size: 13px;
+  pointer-events: none;
+}
+.pull-refresh-indicator[hidden] { display: none; }
+.pull-refresh-indicator.is-refreshing { transform: translateY(32px); }

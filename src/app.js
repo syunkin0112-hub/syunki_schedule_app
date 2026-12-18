@@ -17,6 +17,11 @@ let cloudSyncQueued = false;
 let stateRevision = 0;
 let pendingCloudSetup = null;
 let view = 'home';
+try {
+  const refreshedView = sessionStorage.getItem('yohaku.refresh-view');
+  sessionStorage.removeItem('yohaku.refresh-view');
+  if (['home', 'schedule', 'history', 'gallery', 'reports', 'settings'].includes(refreshedView)) view = refreshedView;
+} catch {}
 let weekOffset = 0;
 let reportPeriod = 'week';
 let reportOffset = 0;
@@ -606,10 +611,12 @@ async function syncCloud({ manual = false } = {}) {
     saveSyncStatus(userId, { phase: 'success', lastSuccess: new Date().toISOString(), error: '' });
     if (view === 'settings') render();
     if (manual) showToast('PCとiPhoneの記録を同期しました。');
+    return true;
   } catch (error) {
     saveSyncStatus(userId, { phase: 'error', error: error.message || '通信エラー' });
     if (view === 'settings') render();
     if (manual || navigator.onLine) showToast(`同期できませんでした。端末内の記録は保存済みです。${error.message ? ` ${error.message}` : ''}`);
+    return false;
   } finally {
     cloudSyncing = false;
   }
@@ -1101,6 +1108,84 @@ document.addEventListener('keydown', (event) => { if (event.key === 'Escape') cl
 window.addEventListener('beforeinstallprompt', (event) => { event.preventDefault(); installPrompt = event; if (view === 'settings') render(); });
 window.addEventListener('appinstalled', () => { installPrompt = null; showToast('ホーム画面に追加しました。'); });
 window.addEventListener('online', () => { if (cloudGateway?.session?.user?.id) queueCloudSync(); });
+
+// Pull down from the top in the installed app to refresh the journal.
+function enablePullToRefresh() {
+  const standalone = navigator.standalone === true || window.matchMedia('(display-mode: standalone)').matches;
+  if (!standalone || !('ontouchstart' in window)) return;
+  document.documentElement.classList.add('standalone-pull-refresh');
+  let gesture = null;
+  let refreshing = false;
+  const indicator = document.createElement('div');
+  indicator.className = 'pull-refresh-indicator';
+  indicator.setAttribute('role', 'status');
+  indicator.hidden = true;
+  document.body.append(indicator);
+
+  function resetGesture() {
+    gesture = null;
+    if (!refreshing) {
+      indicator.hidden = true;
+      indicator.style.transform = '';
+    }
+  }
+  function hasUnsavedSettings() {
+    return [...document.querySelectorAll('#cloud-form input')].some((input) => input.value !== input.defaultValue);
+  }
+  async function refresh() {
+    if (refreshing || cloudSyncing || modalRoot.children.length || hasUnsavedSettings()) return;
+    refreshing = true;
+    indicator.hidden = false;
+    indicator.style.transform = '';
+    indicator.textContent = '更新中…';
+    indicator.classList.add('is-refreshing');
+    try {
+      if (!navigator.onLine) { showToast('オフラインです。保存済みの記録を表示しています。'); return; }
+      if (cloudGateway?.session?.user?.id) {
+        const synced = await syncCloud({ manual: false });
+        if (!synced) return;
+      } else render();
+      if ('serviceWorker' in navigator) {
+        const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
+        if (registration) await registration.update().catch(() => {});
+      }
+      if (modalRoot.children.length || hasUnsavedSettings()) {
+        showToast('編集中の内容を保存してから画面を更新してください。');
+        return;
+      }
+      try { sessionStorage.setItem('yohaku.refresh-view', view); } catch {}
+      location.reload();
+    } finally {
+      refreshing = false;
+      indicator.classList.remove('is-refreshing');
+      resetGesture();
+    }
+  }
+  window.addEventListener('touchstart', (event) => {
+    if (refreshing || cloudSyncing || modalRoot.children.length || hasUnsavedSettings() || event.touches.length !== 1 || window.scrollY > 0) return;
+    if (event.target.closest?.('input, textarea, select, button, .week-grid, .time-wheel')) return;
+    gesture = { x: event.touches[0].clientX, y: event.touches[0].clientY, distance: 0 };
+  }, { passive: true });
+  window.addEventListener('touchmove', (event) => {
+    if (!gesture || event.touches.length !== 1 || window.scrollY > 0) { resetGesture(); return; }
+    const dx = event.touches[0].clientX - gesture.x;
+    const dy = event.touches[0].clientY - gesture.y;
+    if (dy < -8 || Math.abs(dx) > Math.max(12, dy)) { resetGesture(); return; }
+    if (dy <= 8) return;
+    if (event.cancelable) event.preventDefault();
+    gesture.distance = Math.min(dy * 0.5, 110);
+    indicator.hidden = false;
+    indicator.style.transform = 'translateY(' + Math.min(gesture.distance, 72) + 'px)';
+    indicator.textContent = gesture.distance >= 60 ? '離して更新' : '下に引いて更新';
+  }, { passive: false });
+  window.addEventListener('touchend', () => {
+    const shouldRefresh = gesture && gesture.distance >= 60;
+    resetGesture();
+    if (shouldRefresh) refresh().catch(() => showToast('更新できませんでした。もう一度お試しください。'));
+  }, { passive: true });
+  window.addEventListener('touchcancel', resetGesture, { passive: true });
+}
+enablePullToRefresh();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   let hadController = Boolean(navigator.serviceWorker.controller);
