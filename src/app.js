@@ -60,6 +60,9 @@ function navLineIcon(paths) {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
 }
 const NAV_ICONS = {
+  home: navLineIcon('<path d="M3 10.5 12 3l9 7.5M5.5 9v10a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2V9"/><path d="M9.5 21v-7a1.5 1.5 0 0 1 1.5-1.5h2a1.5 1.5 0 0 1 1.5 1.5v7"/>'),
+  history: navLineIcon('<rect x="5" y="5" width="14" height="16" rx="2.5"/><rect x="9" y="3" width="6" height="4" rx="1.5"/><path d="M9 11h6m-6 4h6m-6 3h3"/>'),
+  settings: navLineIcon('<path d="M19.2 9.91L21.36 10.37L21.36 13.63L19.2 14.09L18.57 15.61L19.77 17.46L17.46 19.77L15.61 18.57L14.09 19.2L13.63 21.36L10.37 21.36L9.91 19.2L8.39 18.57L6.54 19.77L4.23 17.46L5.43 15.61L4.8 14.09L2.64 13.63L2.64 10.37L4.8 9.91L5.43 8.39L4.23 6.54L6.54 4.23L8.39 5.43L9.91 4.8L10.37 2.64L13.63 2.64L14.09 4.8L15.61 5.43L17.46 4.23L19.77 6.54L18.57 8.39Z"/><circle cx="12" cy="12" r="3"/>'),
   schedule: navLineIcon('<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 9h18m-13 3h3l-2 2h1a1.6 1.6 0 0 1 0 3.2H8m6-4 1.5-1.2v5.2"/>'),
   gallery: navLineIcon('<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9" r="1.5"/><path d="m4 17 5-5 3.5 3.5 3-3 4.5 4.5"/>'),
   reports: navLineIcon('<path d="M12 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v3M8 3v18m3-13h4m-4 4h2m0 7 1-4 6-6 3 3-6 6-4 1Zm6-8 3 3"/>'),
