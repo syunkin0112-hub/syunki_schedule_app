@@ -165,7 +165,7 @@ function shell(content) {
   const today = new Date();
   return `<div class="app-shell">
     <aside class="sidebar">
-      <div class="brand"><span class="brand-mark">☾</span><div class="brand-copy"><div class="brand-name">余白</div><div class="brand-sub">FREE TIME JOURNAL</div></div></div>
+      <div class="brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.8 8.8 0 0 1 9.8 3.5a8.9 8.9 0 1 0 10.7 10.7Z"/><path d="M17 3v4m-2-2h4"/></svg></span><div class="brand-copy"><div class="brand-name">余白</div><div class="brand-sub">FREE TIME JOURNAL</div></div></div>
       <div class="nav-label">WORKSPACE</div>
       ${navMarkup()}
       <div class="sidebar-bottom"><div class="side-note"><div class="side-note-kicker">A LITTLE SPACE</div><p>好きなことに使った時間は、きっと明日の自分をつくる。</p><button data-view="reports">今週を振り返る　↗</button></div><div class="side-footer"><span class="status-dot"></span><span>${cloudGateway?.session?.user?.id ? 'クラウド同期中' : 'このブラウザーに保存中'}</span></div></div>
@@ -371,6 +371,77 @@ function closeModal() {
   }
   modalRoot.innerHTML = '';
 }
+
+function timeWheel(part, count, selected) {
+  const label = part === 'hour' ? '時' : '分';
+  return `<div class="time-wheel" data-time-part="${part}" role="listbox" tabindex="0" aria-label="${label}">${Array.from({ length: count }, (_, number) => `<button type="button" role="option" tabindex="-1" data-time-number="${number}" aria-selected="${number === selected}">${String(number).padStart(2, '0')}</button>`).join('')}</div>`;
+}
+function timePickerField(label, name, value = '', optional = false) {
+  const normalized = String(value || '').slice(0, 5);
+  const valid = /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(normalized);
+  const [hour, minute] = (valid ? normalized : '00:00').split(':').map(Number);
+  const pickerId = `time-${name}`;
+  return `<div class="field time-picker" data-time-picker>
+    <label for="${pickerId}">${label}</label>
+    <input type="hidden" name="${name}" value="${valid ? normalized : ''}">
+    <button type="button" class="time-toggle" id="${pickerId}" data-time-toggle aria-expanded="false"><span data-time-display>${valid ? normalized : '時刻を選択'}</span><span aria-hidden="true">◷</span></button>
+    <div class="time-picker-panel" hidden>
+      <div class="time-wheels"><div><div class="time-wheel-label">時</div>${timeWheel('hour', 24, hour)}</div><div><div class="time-wheel-label">分</div>${timeWheel('minute', 60, minute)}</div></div>
+      <label class="time-text-label">数字で入力 <input type="text" inputmode="numeric" maxlength="5" data-time-text placeholder="例 1234"></label>
+      <div class="time-picker-actions">${optional ? '<button type="button" class="button small" data-time-clear>クリア</button>' : ''}<button type="button" class="button primary small" data-time-done>決定</button></div>
+    </div>
+  </div>`;
+}
+function selectTimeWheel(wheel, index, move = false) {
+  const options = wheel.querySelectorAll('[data-time-number]');
+  const next = Math.max(0, Math.min(options.length - 1, index));
+  wheel.querySelector('[aria-selected="true"]')?.setAttribute('aria-selected', 'false');
+  options[next].setAttribute('aria-selected', 'true');
+  wheel.dataset.selected = String(next);
+  if (move) wheel.scrollTop = next * 36;
+}
+function updateTimePicker(picker) {
+  const hour = picker.querySelector('[data-time-part="hour"]').dataset.selected || '0';
+  const minute = picker.querySelector('[data-time-part="minute"]').dataset.selected || '0';
+  const value = `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`;
+  picker.querySelector('input[type="hidden"]').value = value;
+  picker.querySelector('[data-time-display]').textContent = value;
+  picker.querySelector('[data-time-text]').value = value;
+}
+function closeTimePickers(except = null) {
+  for (const picker of modalRoot.querySelectorAll('[data-time-picker]')) {
+    if (picker === except) continue;
+    picker.querySelector('.time-picker-panel').hidden = true;
+    picker.querySelector('[data-time-toggle]').setAttribute('aria-expanded', 'false');
+  }
+}
+function openTimePicker(picker) {
+  closeTimePickers(picker);
+  const panel = picker.querySelector('.time-picker-panel');
+  const value = picker.querySelector('input[type="hidden"]').value || '00:00';
+  const [hour, minute] = value.split(':').map(Number);
+  panel.hidden = false;
+  picker.querySelector('[data-time-toggle]').setAttribute('aria-expanded', 'true');
+  selectTimeWheel(picker.querySelector('[data-time-part="hour"]'), hour, true);
+  selectTimeWheel(picker.querySelector('[data-time-part="minute"]'), minute, true);
+  updateTimePicker(picker);
+}
+function applyTimeText(input) {
+  const picker = input.closest('[data-time-picker]');
+  const text = input.value.trim().replace(':', '');
+  const digits = text.length === 3 ? '0' + text : text;
+  const hour = Number(digits.slice(0, 2));
+  const minute = Number(digits.slice(2));
+  if (!/^\d{4}$/.test(digits) || hour > 23 || minute > 59) {
+    updateTimePicker(picker);
+    showToast('時は00〜23、分は00〜59で入力してください。');
+    return false;
+  }
+  selectTimeWheel(picker.querySelector('[data-time-part="hour"]'), hour, true);
+  selectTimeWheel(picker.querySelector('[data-time-part="minute"]'), minute, true);
+  updateTimePicker(picker);
+  return true;
+}
 function showPlanForm(plan = null, dateKey = localDateKey()) {
   const isEdit = Boolean(plan);
   const isWeekly = plan?.repeat === 'weekly';
@@ -384,7 +455,7 @@ function showPlanForm(plan = null, dateKey = localDateKey()) {
     <div class="field"><label for="plan-category">活動の内容</label><select name="activityCategory" id="plan-category"><option value="">選択してください（任意）</option>${Object.entries(CATEGORY_LABELS).map(([key, label]) => `<option value="${key}" ${activityCategoryForPlan(plan) === key ? 'selected' : ''}>${label}</option>`).join('')}</select></div>${recurrence}
     <div class="field" data-repeat-fields="date" style="${isWeekly ? 'display:none' : ''}"><label for="plan-date">日付</label><input type="date" name="onceDate" id="plan-date" value="${escapeAttr(displayedDate)}"></div>
     <div class="field" data-repeat-fields="weekday" style="${isWeekly || !isEdit ? '' : 'display:none'}"><label for="plan-weekday">曜日</label><select name="weekday" id="plan-weekday">${WEEKDAYS.map((day,index)=>`<option value="${index}" ${index === dayOfWeek ? 'selected' : ''}>${day}曜日</option>`).join('')}</select></div>
-    <div class="field"><label for="plan-start">開始時刻</label><input type="time" name="startTime" id="plan-start" value="${escapeAttr(plan?.startTime || '')}"></div><div class="field"><label for="plan-end">終了時刻</label><input type="time" name="endTime" id="plan-end" value="${escapeAttr(plan?.endTime || '')}"></div>
+    ${timePickerField('開始時刻', 'startTime', plan?.startTime || '', true)}${timePickerField('終了時刻', 'endTime', plan?.endTime || '', true)}
     <div class="field full"><label class="check-line"><input type="checkbox" name="isFreeDay" ${plan?.isFreeDay ? 'checked' : ''}> この日は自由日として設定</label><div class="field-hint">自由日には趣味の予定を表示せず、自分のペースで過ごせます。</div></div></div></form>`;
   const actions = `${isEdit ? '<button class="button danger small" data-action="delete-plan" data-plan-id="' + escapeAttr(plan.id) + '" data-plan-date="' + escapeAttr(displayedDate) + '">削除</button>' : '<span></span>'}<div class="modal-actions-right"><button class="button" data-action="close-modal">キャンセル</button><button class="button primary" data-action="save-plan">保存する</button></div>`;
   showModal(isEdit ? '予定を編集' : '予定を追加', body, { actions });
@@ -423,7 +494,8 @@ function showRecordForm(existing = null) {
   const body = `<form id="record-form"><input type="hidden" name="id" value="${escapeAttr(record.id)}"><input type="hidden" name="existingMedia" value="${escapeAttr((record.mediaIds || []).join(','))}">
     <div class="form-grid"><div class="field full"><label for="record-title">活動内容</label><input id="record-title" name="title" required maxlength="100" placeholder="例: Blenderで小物を作った" value="${escapeAttr(record.title || '')}"></div>
     <div class="field"><label for="record-category">活動の内容</label><select id="record-category" name="activityCategory">${activityCategoryOptions(activityCategoryForRecord(record))}</select></div>
-    <div class="field"><label for="record-start">開始</label><input id="record-start" name="startedAt" type="datetime-local" required value="${escapeAttr(start)}"></div><div class="field"><label for="record-end">終了</label><input id="record-end" name="endedAt" type="datetime-local" required value="${escapeAttr(end)}"></div>
+    <div class="field"><label for="record-start-date">開始日</label><input id="record-start-date" name="startedDate" type="date" required value="${escapeAttr(start.slice(0, 10))}"></div>${timePickerField('開始時刻', 'startedTime', start.slice(11, 16))}
+    <div class="field"><label for="record-end-date">終了日</label><input id="record-end-date" name="endedDate" type="date" required value="${escapeAttr(end.slice(0, 10))}"></div>${timePickerField('終了時刻', 'endedTime', end.slice(11, 16))}
     <div class="field full"><label for="record-reflection">感想・メモ</label><textarea id="record-reflection" name="reflection" maxlength="4000" placeholder="うまくいったこと、気づいたこと、次にやりたいこと…">${safeText(record.reflection || '')}</textarea></div>
     <div class="field"><label for="media-category">写真の分類</label><select name="category" id="media-category">${photoCategoryOptions(record)}</select><div class="field-hint">選んだ分類は、この記録に保存済みの写真と今回追加する写真に反映されます。</div></div>
     <div class="field full"><label class="check-line"><input type="checkbox" name="syncCategories" checked>活動の内容と写真の分類を連動させる</label><div class="field-hint">チェック中は、どちらかを選ぶともう一方も同じ分類になります。別々にしたいときはチェックを外してください。</div></div>
@@ -679,7 +751,8 @@ async function saveRecord() {
   const form = document.querySelector('#record-form');
   if (!form.reportValidity()) return;
   const data = new FormData(form);
-  const startValue = data.get('startedAt'); const endValue = data.get('endedAt');
+  const startValue = String(data.get('startedDate')) + 'T' + String(data.get('startedTime'));
+  const endValue = String(data.get('endedDate')) + 'T' + String(data.get('endedTime'));
   const startedAt = new Date(startValue); const endedAt = new Date(endValue);
   if (!(endedAt > startedAt)) { showToast('終了時刻は開始時刻より後にしてください。'); return; }
   const title = String(data.get('title') || '').trim();
@@ -920,10 +993,54 @@ appRoot.addEventListener('click', (event) => {
 });
 
 modalRoot.addEventListener('click', (event) => {
+  const picker = event.target.closest('[data-time-picker]');
+  if (event.target.closest('[data-time-toggle]') && picker) {
+    if (picker.querySelector('.time-picker-panel').hidden) openTimePicker(picker);
+    else closeTimePickers();
+    return;
+  }
+  if (event.target.closest('[data-time-done]') && picker) { closeTimePickers(); picker.querySelector('[data-time-toggle]').focus(); return; }
+  if (event.target.closest('[data-time-clear]') && picker) {
+    picker.querySelector('input[type="hidden"]').value = '';
+    picker.querySelector('[data-time-display]').textContent = '時刻を選択';
+    closeTimePickers(); picker.querySelector('[data-time-toggle]').focus(); return;
+  }
+  const option = event.target.closest('[data-time-number]');
+  if (option && picker) {
+    selectTimeWheel(option.closest('.time-wheel'), Number(option.dataset.timeNumber), true);
+    updateTimePicker(picker); return;
+  }
+  if (!picker) closeTimePickers();
   if (event.target.matches('[data-close-modal]')) closeModal();
   if (event.target.matches('[data-open-media]')) showMediaDetail(event.target.dataset.openMedia);
 });
+modalRoot.addEventListener('scroll', (event) => {
+  const wheel = event.target;
+  if (!(wheel instanceof HTMLElement) || !wheel.matches('.time-wheel')) return;
+  const picker = wheel.closest('[data-time-picker]');
+  if (picker.querySelector('.time-picker-panel').hidden) return;
+  selectTimeWheel(wheel, Math.round(wheel.scrollTop / 36));
+  updateTimePicker(picker);
+}, true);
+modalRoot.addEventListener('keydown', (event) => {
+  const picker = event.target.closest('[data-time-picker]');
+  if (!picker || picker.querySelector('.time-picker-panel').hidden) return;
+  if (event.key === 'Escape') {
+    event.preventDefault(); event.stopPropagation(); closeTimePickers();
+    picker.querySelector('[data-time-toggle]').focus(); return;
+  }
+  if (event.target.matches('[data-time-text]') && event.key === 'Enter') {
+    event.preventDefault(); applyTimeText(event.target); return;
+  }
+  if (!event.target.matches('.time-wheel')) return;
+  const wheel = event.target;
+  const current = Number(wheel.dataset.selected || 0);
+  const next = { ArrowUp: current - 1, ArrowDown: current + 1, Home: 0, End: wheel.children.length - 1 }[event.key];
+  if (next === undefined) return;
+  event.preventDefault(); selectTimeWheel(wheel, next, true); updateTimePicker(picker);
+});
 modalRoot.addEventListener('change', (event) => {
+  if (event.target.matches('[data-time-text]')) { applyTimeText(event.target); return; }
   const form = event.target.closest('#record-form');
   if (!form) return;
   if (event.target.matches('[name="syncCategories"]')) {
