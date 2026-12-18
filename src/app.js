@@ -73,8 +73,16 @@ function activityCategoryName(plan) {
 }
 function activityCategoryForRecord(record) {
   if (CATEGORY_LABELS[record?.activityCategory]) return record.activityCategory;
+  const savedName = String(record?.activityCategory || '').trim().toLocaleLowerCase();
+  const savedCategory = Object.entries(CATEGORY_LABELS).find(([key, label]) => key === savedName || label.toLocaleLowerCase() === savedName)?.[0];
+  if (savedCategory) return savedCategory;
   const legacyName = hobbyById(record?.hobbyId)?.name?.trim().toLocaleLowerCase();
-  return Object.entries(CATEGORY_LABELS).find(([key, label]) => key === legacyName || label.toLocaleLowerCase() === legacyName)?.[0] || '';
+  const legacyCategory = Object.entries(CATEGORY_LABELS).find(([key, label]) => key === legacyName || label.toLocaleLowerCase() === legacyName)?.[0];
+  if (legacyCategory || record?.hobbyId) return legacyCategory || '';
+  const photoCategories = [...new Set((record?.mediaIds || []).map((mediaId) => getMedia(mediaId)?.category).filter((category) => CATEGORY_LABELS[category]))];
+  if (photoCategories.length === 1 && !['photo', 'other'].includes(photoCategories[0])) return photoCategories[0];
+  if (/\bchatgpt\b/i.test(record?.title || '')) return 'chatgpt';
+  return '';
 }
 function activityCategoryNameForRecord(record) {
   const category = activityCategoryForRecord(record);
