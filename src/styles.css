@@ -395,3 +395,14 @@ h1 { margin: 8px 0 0; font-size: clamp(25px,3vw,34px); line-height: 1.28; letter
 .pull-refresh-indicator.is-refreshing { transform: translateY(32px); }
 
 .record-quick-action svg { width: 18px; height: 18px; flex: none; }
+
+.login-screen { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom)); }
+.login-card { width: min(100%, 420px); padding: 26px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface); }
+.login-brand { display: flex; align-items: center; gap: 11px; margin-bottom: 24px; }
+.login-brand .brand-mark svg { width: 25px; height: 25px; }
+.login-card .welcome-copy { margin-bottom: 20px; }
+#owner-login-form, .login-connection { display: grid; gap: 14px; }
+#owner-login-form input { font-size: 16px; }
+.login-connection summary { color: var(--muted); font-size: 13px; cursor: pointer; }
+.login-connection .field { margin-top: 10px; }
+.login-error { margin: 0; color: var(--red); font-size: 13px; line-height: 1.6; }

@@ -50,8 +50,84 @@ function syncStatusMarkup(userId) {
 const appRoot = document.querySelector('#app');
 const modalRoot = document.querySelector('#modal-root');
 const LOCAL_OWNER_KEY = 'yohaku.local.cloud-owner';
+let appUnlocked = false;
+let loginBusy = false;
+let loginMessage = '';
+function loginMarkup() {
+  return `<main class="login-screen"><section class="login-card">
+    <div class="login-brand"><span class="brand-mark">${MOON_ICON}</span><div><strong>余白</strong><div class="brand-sub">FREE TIME JOURNAL</div></div></div>
+    <h1>ログイン</h1><p class="welcome-copy">許可されたアカウントでログインしてください。</p>
+    <form id="owner-login-form"><div class="field"><label for="owner-email">メールアドレス</label><input id="owner-email" name="email" type="email" autocomplete="username" required></div>
+    <div class="field"><label for="owner-password">パスワード</label><input id="owner-password" name="password" type="password" autocomplete="current-password" required></div>
+    <details class="login-connection" ${cloudConfig ? '' : 'open'}><summary>初回の接続設定</summary>
+      <div class="field"><label for="owner-url">Supabase Project URL</label><input id="owner-url" name="url" type="url" required value="${escapeAttr(cloudConfig?.url || '')}" placeholder="https://your-project.supabase.co"></div>
+      <div class="field"><label for="owner-key">公開用 publishable / anon key</label><input id="owner-key" name="anonKey" required value="${escapeAttr(cloudConfig?.anonKey || '')}" autocomplete="off"><div class="field-hint">Secret / service_role key は入力しないでください。</div></div>
+    </details>
+    ${loginMessage ? `<p class="login-error" role="alert">${safeText(loginMessage)}</p>` : ''}
+    <button class="button primary" type="submit" ${loginBusy ? 'disabled' : ''}>${loginBusy ? '確認中…' : 'ログイン'}</button></form>
+  </section></main>`;
+}
+async function verifyOwner(gateway) {
+  try {
+    await gateway.request('/auth/v1/user');
+  } catch (error) {
+    if (error.status !== 401 || !gateway.session?.refresh_token) throw error;
+    await gateway.refreshSession();
+    await gateway.request('/auth/v1/user');
+  }
+  const allowed = await gateway.request('/rest/v1/rpc/yohaku_access_allowed', { method: 'POST', body: {} });
+  if (allowed !== true) throw new Error('このアカウントには余白へのアクセスが許可されていません。');
+}
+async function ownerLogin(form) {
+  if (loginBusy || !form.reportValidity()) return;
+  const data = new FormData(form);
+  loginBusy = true;
+  form.querySelector('button[type="submit"]').disabled = true;
+  let gateway;
+  try {
+    gateway = new SupabaseGateway({ url: data.get('url'), anonKey: data.get('anonKey') }, { persistSession: false });
+    await gateway.signIn(String(data.get('email')).trim(), String(data.get('password')));
+    await verifyOwner(gateway);
+    const userId = gateway.session.user.id;
+    const previousOwner = localCloudOwner();
+    if (previousOwner && previousOwner !== userId && cloudHasData(repo.load())) {
+      throw new Error('この端末には別のアカウントの記録が残っています。記録を保護するためログインを中止しました。');
+    }
+    const remote = await gateway.pullState(repo);
+    const local = repo.load();
+    cloudConfig = gateway.config;
+    writeCloudConfig(cloudConfig);
+    cloudGateway = gateway;
+    appUnlocked = true;
+    loginMessage = '';
+    const hasSnapshot = Boolean(readCloudSnapshot(userId));
+    if (!hasSnapshot && cloudHasData(local) && cloudHasData(remote)) {
+      render();
+      initialCloudChoice(remote, gateway);
+      return;
+    }
+    if (!hasSnapshot && !cloudHasData(local)) {
+      state = remote;
+      repo.save(state);
+    } else state = local;
+    setLocalCloudOwner(userId);
+    if (!hasSnapshot) writeCloudSnapshot(userId, remote);
+    render();
+    if (navigator.onLine) await syncCloud({ manual: false });
+  } catch (error) {
+    gateway?.saveSession(null);
+    cloudGateway = null;
+    appUnlocked = false;
+    loginMessage = error.message?.includes('yohaku_access_allowed') ? '本人専用のSQL設定が必要です。管理者の設定を確認してください。' : error.message === 'Invalid login credentials' ? 'メールアドレスまたはパスワードを確認してください。' : error.message || 'ログインできませんでした。';
+    render();
+  } finally {
+    loginBusy = false;
+    if (!appUnlocked) render();
+  }
+}
 
-try { if (cloudConfig) cloudGateway = new SupabaseGateway(cloudConfig); } catch { cloudGateway = null; }
+
+try { if (cloudConfig) cloudGateway = new SupabaseGateway(cloudConfig, { persistSession: false }); } catch { cloudGateway = null; }
 function cloneState(value) { return JSON.parse(JSON.stringify(value)); }
 function reconcileConcurrentEdits(inFlightLocal, currentLocal, syncedRemote) {
   const result = combineInitialStates(currentLocal, syncedRemote);
@@ -356,6 +432,7 @@ function settingsPage() {
 }
 
 function render() {
+  if (!appUnlocked) { appRoot.innerHTML = loginMarkup(); return; }
   const pages = { home: dashboard, schedule: schedulePage, history: historyPage, gallery: galleryPage, reports: reportPage, settings: settingsPage };
   appRoot.innerHTML = shell((pages[view] || dashboard)());
   hydrateImages(appRoot);
@@ -584,6 +661,7 @@ function queueCloudSync() {
 }
 
 async function syncCloud({ manual = false } = {}) {
+  if (!appUnlocked) return false;
   const userId = cloudGateway?.session?.user?.id;
   if (!userId) { if (manual) showToast('先にSupabaseへログインしてください。'); return; }
   if (cloudSyncing) { cloudSyncQueued = true; return; }
@@ -715,11 +793,17 @@ async function connectCloud(signUp = false) {
 
 async function disconnectCloud() {
   if (!cloudGateway) return;
-  try { await cloudGateway.signOut(); }
-  catch { /* The local session is cleared even when the network is unavailable. */ }
+  if (cloudSyncing) { showToast('同期が終わってからログアウトしてください。'); return; }
+  const gateway = cloudGateway;
+  appUnlocked = false;
   cloudGateway = null;
+  loginMessage = '';
+  closeModal();
   render();
-  showToast('ログアウトしました。この端末の記録は残っています。');
+  try { await gateway.signOut(); }
+  catch { /* The local session is cleared even when the network is unavailable. */ }
+  render();
+  showToast('ログアウトしました。');
 }
 
 function planToRuleFields(formData) {
@@ -1026,7 +1110,10 @@ appRoot.addEventListener('change', (event) => {
     if (hobby) { hobby.color = event.target.value; commit(); showToast('色を更新しました。'); }
   }
 });
-appRoot.addEventListener('submit', (event) => event.preventDefault());
+appRoot.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (event.target.id === 'owner-login-form') ownerLogin(event.target);
+});
 
 appRoot.addEventListener('click', (event) => {
   if (event.target.matches('[data-open-media]')) showMediaDetail(event.target.dataset.openMedia);
@@ -1235,6 +1322,3 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('online', checkAppUpdate);
 }
 render();
-if (cloudGateway?.session?.user?.id && readCloudSnapshot(cloudGateway.session.user.id) && navigator.onLine) {
-  setTimeout(() => syncCloud({ manual: false }), 1000);
-}

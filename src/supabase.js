@@ -39,20 +39,26 @@ export function validateCloudConfig(urlValue, keyValue) {
 }
 
 export class SupabaseGateway {
-  constructor(config) {
+  constructor(config, { persistSession = true } = {}) {
+    this.persistSession = persistSession;
     this.config = validateCloudConfig(config?.url, config?.anonKey);
     this.base = this.config.url;
     this.sessionKey = `${SESSION_PREFIX}${new URL(this.base).hostname}`;
+    if (!this.persistSession) {
+      try { localStorage.removeItem(this.sessionKey); } catch {}
+    }
     this.session = this.loadSession();
   }
 
   loadSession() {
+    if (!this.persistSession) return null;
     try { return JSON.parse(localStorage.getItem(this.sessionKey) || 'null'); }
     catch { return null; }
   }
 
   saveSession(session) {
     this.session = session;
+    if (!this.persistSession) { localStorage.removeItem(this.sessionKey); return; }
     if (session) localStorage.setItem(this.sessionKey, JSON.stringify(session));
     else localStorage.removeItem(this.sessionKey);
   }
@@ -107,7 +113,7 @@ export class SupabaseGateway {
   }
 
   async signOut() {
-    try { if (this.session?.access_token) await this.request('/auth/v1/logout', { method: 'POST' }); }
+    try { if (this.session?.access_token) await this.request('/auth/v1/logout?scope=local', { method: 'POST' }); }
     finally { this.saveSession(null); }
   }
 
