@@ -235,7 +235,7 @@ function dashboard() {
   const categoryCounts = groupRecordsByActivityCategory(records);
   const categoryRows = [...categoryCounts.entries()].sort((a, b) => b[1].minutes - a[1].minutes).slice(0, 5);
   const firstName = localStorage.getItem('yohaku.displayName') || '';
-  return `<div class="welcome-row"><div><div class="eyebrow">${safeText(formatDate(now, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))} · ${WEEKDAYS[now.getDay()]}DAY</div><h1>${firstName ? `${safeText(firstName)}さん、` : ''}今夜は何を楽しむ？</h1><p class="welcome-copy">自分のための時間を、少しずつ積み重ねていこう。</p></div><button class="button primary" data-action="new-record">＋　活動を記録</button></div>
+  return `<div class="welcome-row"><div><div class="eyebrow">${safeText(formatDate(now, { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' }))} · ${WEEKDAYS[now.getDay()]}DAY</div><h1>${firstName ? `${safeText(firstName)}さん、` : ''}今夜は何を楽しむ？</h1><p class="welcome-copy">自分のための時間を、少しずつ積み重ねていこう。</p></div><button class="button primary record-quick-action" data-action="new-record">${navLineIcon('<path d="M12 5v14M5 12h14"/>')}<span>活動を記録</span></button></div>
     <section class="stats-grid">
       ${statCard('今週の活動時間', formatDuration(hours), '', hours ? 'いい時間を過ごせています' : '今週の記録を始めましょう', CLOCK_ICON)}
       ${statCard('活動した日', String(activityDays), '日', `今週 ${activityDays} / 7 日`, DAY_CHECK_ICON)}
